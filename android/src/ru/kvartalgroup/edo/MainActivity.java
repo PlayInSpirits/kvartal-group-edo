@@ -55,6 +55,8 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayList<JSONObject> documents = new ArrayList<>();
     private Credentials credentials;
+    private LocalStore local;
+    private boolean localMode;
     private Api api;
     private LinearLayout page;
     private View activityIndicator;
@@ -73,6 +75,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         credentials = new Credentials(this);
+        local = new LocalStore(this);
         try {
             String token = credentials.token();
             if (!token.isEmpty()) api = new Api(credentials.address(), token);
@@ -83,11 +86,8 @@ public final class MainActivity extends Activity {
         if (invitation != null) {
             showSigningEntry(invitation);
             openSigningLink(invitation);
-        } else if (api == null) {
-            showSettings();
         } else {
-            showDashboard();
-            refresh(null);
+            openLocal();
         }
     }
 
@@ -216,9 +216,19 @@ public final class MainActivity extends Activity {
         page.requestFocus();
     }
 
+    private void openLocal() {
+        localMode = true;
+        documents.clear();
+        selected = null;
+        mode = "local";
+        next = null;
+        showDashboard();
+        refresh(null);
+    }
+
     private void showSettings() {
         layout("settings", false);
-        if (api != null) append(page, button("К документам", false, this::showDashboard), 0);
+        append(page, button("Локальные документы", false, this::openLocal), 0);
         LinearLayout box = card(SURFACE, BORDER, 17);
         append(page, box, api == null ? 0 : 14);
         append(box, text("Подключение к ЭДО", 27, INK, true), 0);
@@ -249,6 +259,7 @@ public final class MainActivity extends Activity {
                 return list;
             }, result -> {
                 api = candidate;
+                localMode = false;
                 setList(result, false);
                 showDashboard();
             });
@@ -281,13 +292,14 @@ public final class MainActivity extends Activity {
 
     private void showDashboard() {
         layout("dashboard", true);
-        if ("demo".equals(mode)) append(page, banner("Демо · СМС сохраняются на тестовом сервере"), 0);
+        if (localMode) append(page, banner("Локальный режим · документы на этом телефоне"), 0);
+        else if ("demo".equals(mode)) append(page, banner("Демо · СМС сохраняются на тестовом сервере"), 0);
         LinearLayout intro = card(0xff172f57, 0, 18);
-        append(page, intro, "demo".equals(mode) ? 13 : 0);
+        append(page, intro, localMode || "demo".equals(mode) ? 13 : 0);
         append(intro, text("Документы", 31, Color.WHITE, true), 0);
         append(intro, text("Отправка и проверка подписей", 14, 0xffd0dff5, false), 7);
         append(intro, button("Новый документ", false, this::showNew), 17);
-        append(page, button("Подписать по ссылке", false, () -> showSigningEntry("")), 10);
+        if (!localMode) append(page, button("Подписать по ссылке", false, () -> showSigningEntry("")), 10);
 
         LinearLayout heading = row();
         TextView listTitle = text("История", 21, INK, true);
@@ -323,7 +335,8 @@ public final class MainActivity extends Activity {
     }
 
     private void refresh(String cursor) {
-        run(() -> api.json("/api/documents" + (cursor == null ? "" : "?before=" + cursor), null), list -> {
+        run(() -> localMode ? local.list()
+                : api.json("/api/documents" + (cursor == null ? "" : "?before=" + cursor), null), list -> {
             setList(list, cursor != null);
             showDashboard();
         });
@@ -348,7 +361,8 @@ public final class MainActivity extends Activity {
         LinearLayout form = card(SURFACE, BORDER, 17);
         append(page, form, 14);
         append(form, text("Новый документ", 27, INK, true), 0);
-        append(form, text("Клиент получит СМС со ссылкой на PDF.", 14, MUTED, false), 8);
+        append(form, text(localMode ? "PDF сохранится на этом телефоне."
+                : "Клиент получит СМС со ссылкой на PDF.", 14, MUTED, false), 8);
         draftTitle = field(form, "Название документа", "Например, акт приёма-передачи",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 120);
         draftRecipient = field(form, "ФИО клиента", "Фамилия, имя, отчество",
@@ -362,7 +376,7 @@ public final class MainActivity extends Activity {
         }), 17);
         draftFilename = text("PDF до 10 МиБ", 13, MUTED, false);
         append(form, draftFilename, 7);
-        append(form, button("Отправить на подпись", true, this::submitDocument), 17);
+        append(form, button(localMode ? "Сохранить документ" : "Отправить на подпись", true, this::submitDocument), 17);
     }
 
     private void showSigningEntry(String initial) {
@@ -535,13 +549,14 @@ public final class MainActivity extends Activity {
             InputStream input = getContentResolver().openInputStream(source);
             if (input == null) throw new Api.ApiException("Не удалось прочитать выбранный PDF.");
             byte[] bytes = Api.read(input, Api.MAX_PDF);
+            if (localMode) return local.create(id, title, recipient, phone, bytes);
             JSONObject payload = new JSONObject()
                     .put("id", id).put("title", title).put("recipient", recipient).put("phone", phone)
                     .put("pdf", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP));
             return api.json("/api/documents", payload);
         }, doc -> {
             openDetails(doc);
-            sendInvitation();
+            if (!localMode) sendInvitation();
         });
     }
 
@@ -565,16 +580,20 @@ public final class MainActivity extends Activity {
         append(box, text(doc.optString("title"), 27, INK, true), 7);
         append(box, text(doc.optString("recipient") + "\n" + doc.optString("phone"), 15, MUTED, false), 10);
         append(box, text("Создан " + date(doc.optLong("created")), 13, MUTED, false), 12);
-        if ("pending".equals(status)) {
+        if ("pending".equals(status) && !localMode) {
             append(box, text("Ссылка действует до " + date(doc.optLong("expires")), 13, MUTED, false), 6);
         }
         if ("signed".equals(status)) {
-            append(box, text("Подписано " + date(doc.optLong("signed")), 13, MUTED, false), 6);
+            append(box, text((localMode ? "Подтверждение внесено " : "Подписано ") + date(doc.optLong("signed")), 13, MUTED, false), 6);
         }
         append(page, button("Сохранить PDF", true, () -> export("pdf", "application/pdf", safeTitle(doc) + ".pdf")), 14);
         if ("signed".equals(status)) {
-            append(page, button("Сохранить протокол подписи", false,
+            append(page, button(localMode ? "Сохранить запись о подтверждении" : "Сохранить протокол подписи", false,
                     () -> export("evidence", "application/json", safeTitle(doc) + "-подпись.json")), 8);
+        }
+        if (localMode) {
+            if ("pending".equals(status)) addLocalActions(doc);
+            return;
         }
         if ("pending".equals(status)) {
             String delivery = doc.optString("invitation");
@@ -594,6 +613,34 @@ public final class MainActivity extends Activity {
         }
         append(page, button("Обновить статус", false,
                 () -> run(() -> api.json(path(), null), this::openDetails)), 8);
+    }
+
+    private void addLocalActions(JSONObject doc) {
+        append(page, text("Передайте клиенту PDF отдельно. Отправьте код по СМС и внесите его после ответа клиента.",
+                14, MUTED, false), 12);
+        String id = doc.optString("id");
+        append(page, button("Создать СМС с кодом", false, () -> run(() -> local.issue(id), code -> {
+            String message = "Kvartal Group ЭДО. Документ «" + doc.optString("title")
+                    + "». Если согласны с документом, ответьте на это СМС: Подтверждаю, код " + code + ".";
+            Intent sms = new Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", doc.optString("phone"), null))
+                    .putExtra("sms_body", message);
+            try {
+                startActivity(sms);
+            } catch (android.content.ActivityNotFoundException error) {
+                new AlertDialog.Builder(this).setTitle("Текст СМС").setMessage(message)
+                        .setPositiveButton("Закрыть", null).show();
+            }
+        })), 8);
+        EditText code = field(page, "Код из ответа клиента", "6 цифр", InputType.TYPE_CLASS_NUMBER, 6);
+        append(page, button("Записать подтверждение", true, () -> {
+            String response = code.getText().toString();
+            if (!response.matches("[0-9]{6}")) {
+                notifyUser("Введите шесть цифр из ответа клиента.");
+                return;
+            }
+            hideKeyboard();
+            run(() -> local.confirm(id, response), this::openDetails);
+        }), 12);
     }
 
     private void sendInvitation() {
@@ -651,7 +698,7 @@ public final class MainActivity extends Activity {
         if (request == SAVE_FILE && exportPath != null) {
             String destination = exportPath;
             run(() -> {
-                byte[] bytes = api.download(destination);
+                byte[] bytes = localMode ? local.download(destination) : api.download(destination);
                 try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
                     if (output == null) throw new Api.ApiException("Не удалось открыть место сохранения.");
                     output.write(bytes);
@@ -663,7 +710,7 @@ public final class MainActivity extends Activity {
 
     private static String statusLabel(JSONObject doc) {
         switch (doc.optString("status")) {
-            case "signed": return "Подписан";
+            case "signed": return doc.optBoolean("local") ? "Подтверждение записано вручную" : "Подписан";
             case "cancelled": return "Отозван";
             case "expired": return "Ссылка истекла";
             default:
@@ -736,7 +783,8 @@ public final class MainActivity extends Activity {
             case "sign-document": showSigningEntry(signingLink.api.base + signingLink.path); break;
             case "sign-entry": goHome(); break;
             default:
-                if (api != null && !"dashboard".equals(screen)) showDashboard();
+                if ("settings".equals(screen)) goHome();
+                else if ((api != null || localMode) && !"dashboard".equals(screen)) showDashboard();
                 else super.onBackPressed();
         }
     }
@@ -745,8 +793,8 @@ public final class MainActivity extends Activity {
         signingLink = null;
         signingInfo = null;
         signingPdf = null;
-        if (api == null) {
-            showSettings();
+        if (api == null && !localMode) {
+            openLocal();
         } else {
             showDashboard();
             refresh(null);

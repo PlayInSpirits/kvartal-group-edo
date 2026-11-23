@@ -4,7 +4,7 @@ param(
     [string]$BuildTools = '36.0.0',
     [Parameter(Mandatory = $true)][string]$Keystore,
     [string]$Alias = 'kvartal-edo',
-    [string]$Output = 'release/kvartal-group-edo-v0.01.apk'
+    [string]$Output = 'release/kvartal-group-edo-v0.02.apk'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
