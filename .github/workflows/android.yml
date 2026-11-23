@@ -11,7 +11,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -68,8 +68,14 @@ jobs:
               if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
             }
           }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kvartal-group-edo-${{ env.APK_VERSION }}
-          path: release/kvartal-group-edo-${{ env.APK_VERSION }}.apk
-          if-no-files-found: error
+      - name: Stage APK in a draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $apk = "release/kvartal-group-edo-$env:APK_VERSION.apk"
+          $staged = Join-Path $env:RUNNER_TEMP ("ci-kvartal-group-edo-" + $env:APK_VERSION + ".apk")
+          Copy-Item -LiteralPath $apk -Destination $staged
+          gh release create $env:APK_VERSION $staged --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title ("Kvartal Group ЭДО " + $env:APK_VERSION) --notes ''
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stage the APK on GitHub.' }
