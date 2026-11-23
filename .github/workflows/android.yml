@@ -1,0 +1,66 @@
+name: Android APK
+
+on:
+  push:
+    tags:
+      - 'v*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+      - name: Build and sign
+        shell: pwsh
+        env:
+          EDO_APK_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          EDO_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          EDO_SERVER_URL: ${{ vars.EDO_SERVER_URL }}
+          EDO_LAN_CERT_BASE64: ${{ vars.EDO_LAN_CERT_BASE64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $keystore = Join-Path $env:RUNNER_TEMP 'kvartal-signing.p12'
+          $certificate = Join-Path $env:RUNNER_TEMP 'kvartal-lan.crt'
+          try {
+            if ($env:EDO_KEYSTORE_BASE64 -and $env:EDO_APK_STORE_PASSWORD) {
+              [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:EDO_KEYSTORE_BASE64))
+            } elseif ($env:EDO_LAN_CERT_BASE64) {
+              $env:EDO_APK_STORE_PASSWORD = [Guid]::NewGuid().ToString('N')
+              keytool -genkeypair -storetype PKCS12 -keystore $keystore -storepass:env EDO_APK_STORE_PASSWORD -alias kvartal-edo -keyalg RSA -keysize 3072 -validity 365 -dname 'CN=Kvartal Group LAN Test'
+              if ($LASTEXITCODE) { throw 'Could not create a key for the LAN build.' }
+            } else {
+              throw 'Configure the release signing secrets for a production APK.'
+            }
+            $build = @{
+              Keystore = $keystore
+              ServerUrl = $env:EDO_SERVER_URL
+              Version = $env:GITHUB_REF_NAME
+              Platform = 'android-35'
+              BuildTools = '35.0.0'
+            }
+            if ($env:EDO_LAN_CERT_BASE64) {
+              [IO.File]::WriteAllBytes($certificate, [Convert]::FromBase64String($env:EDO_LAN_CERT_BASE64))
+              $build.LanCertificate = $certificate
+            }
+            ./scripts/build-apk.ps1 @build
+          } finally {
+            foreach ($file in @($keystore, $certificate)) {
+              if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kvartal-group-edo-${{ github.ref_name }}
+          path: release/kvartal-group-edo-${{ github.ref_name }}.apk
+          if-no-files-found: error

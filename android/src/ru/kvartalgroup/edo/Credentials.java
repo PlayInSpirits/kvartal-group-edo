@@ -17,11 +17,11 @@ final class Credentials {
     private final SharedPreferences preferences;
 
     Credentials(Context context) {
-        preferences = context.getSharedPreferences("connection", Context.MODE_PRIVATE);
+        preferences = context.getSharedPreferences("staff-session", Context.MODE_PRIVATE);
     }
 
-    String address() {
-        return preferences.getString("address", "");
+    String phone() {
+        return preferences.getString("phone", "");
     }
 
     String token() throws Exception {
@@ -33,14 +33,18 @@ final class Credentials {
         return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
     }
 
-    void save(String address, String token) throws Exception {
+    void save(String phone, String token) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key());
         String sealed = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + "."
                 + Base64.encodeToString(cipher.doFinal(token.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-        if (!preferences.edit().putString("address", address).putString("sealed", sealed).commit()) {
-            throw new IllegalStateException("Не удалось сохранить подключение.");
+        if (!preferences.edit().putString("phone", phone).putString("sealed", sealed).commit()) {
+            throw new IllegalStateException("Не удалось запомнить сеанс.");
         }
+    }
+
+    void clear() {
+        preferences.edit().clear().apply();
     }
 
     private SecretKey key() throws Exception {

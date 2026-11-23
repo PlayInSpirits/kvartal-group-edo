@@ -2,7 +2,10 @@ package ru.kvartalgroup.edo;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -20,7 +23,6 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -30,9 +32,9 @@ import android.widget.Toast;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.DateFormat;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -51,13 +53,14 @@ public final class MainActivity extends Activity {
     private static final int RED = 0xffa02837;
     private static final int PICK_PDF = 10;
     private static final int SAVE_FILE = 11;
+    private static final int PERMISSION_SIM = 12;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayList<JSONObject> documents = new ArrayList<>();
     private Credentials credentials;
-    private LocalStore local;
-    private boolean localMode;
     private Api api;
+    private String accountPhone;
+    private String role;
     private LinearLayout page;
     private View activityIndicator;
     private String screen, mode, next, draftId, exportPath;
@@ -65,46 +68,164 @@ public final class MainActivity extends Activity {
     private Uri draftPdf;
     private EditText draftTitle, draftRecipient, draftPhone;
     private TextView draftFilename;
-    private Api.SigningLink signingLink;
-    private JSONObject signingInfo;
-    private byte[] signingPdf;
-    private boolean signingPdfOpened, signingConsent, signingZoom;
-    private long requestAgainAt;
+    private CheckBox draftIdentity;
     private boolean busy;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         credentials = new Credentials(this);
-        local = new LocalStore(this);
-        try {
-            String token = credentials.token();
-            if (!token.isEmpty()) api = new Api(credentials.address(), token);
-        } catch (Exception ignored) {
-            // A reset Android Keystore requires re-entering the token.
-        }
-        String invitation = invitationFrom(getIntent());
-        if (invitation != null) {
-            showSigningEntry(invitation);
-            openSigningLink(invitation);
+        layout("entry", false);
+        append(page, text("Вход для сотрудников", 26, INK, true), 0);
+        append(page, text("Для входа нужен номер телефона, указанный на SIM.", 15, MUTED, false), 10);
+        if (hasSimPermissions()) {
+            selectSim();
         } else {
-            openLocal();
+            requestPermissions(SimPhone.PERMISSIONS, PERMISSION_SIM);
         }
     }
 
-    @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        String invitation = invitationFrom(intent);
-        if (invitation == null || busy) return;
-        setIntent(intent);
-        showSigningEntry(invitation);
-        openSigningLink(invitation);
+    private boolean hasSimPermissions() {
+        for (String permission : SimPhone.PERMISSIONS) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return false;
+        }
+        return true;
     }
 
-    private String invitationFrom(Intent intent) {
-        Uri uri = intent.getData();
-        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || uri == null
-                || !"kvartal-edo".equals(uri.getScheme()) || !"sign".equals(uri.getHost())) return null;
-        return uri.getQueryParameter("url");
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != PERMISSION_SIM) return;
+        if (hasSimPermissions()) selectSim();
+        else finishAndRemoveTask();
+    }
+
+    private void selectSim() {
+        List<String> numbers;
+        try {
+            numbers = SimPhone.numbers(this);
+        } catch (RuntimeException error) {
+            numbers = java.util.Collections.emptyList();
+        }
+        if (numbers.isEmpty()) {
+            layout("entry", false);
+            append(page, text("Номер SIM недоступен", 26, INK, true), 0);
+            append(page, text("Android не получил с SIM российский номер +7. Проверьте SIM и повторите.", 15, MUTED, false), 10);
+            append(page, button("Повторить", true, this::selectSim), 18);
+            return;
+        }
+        if (numbers.size() == 1) {
+            choosePhone(numbers.get(0));
+            return;
+        }
+        layout("entry", false);
+        append(page, text("Выберите номер SIM", 26, INK, true), 0);
+        for (String number : numbers) {
+            append(page, button(number, false, () -> choosePhone(number)), 12);
+        }
+    }
+
+    private void choosePhone(String number) {
+        accountPhone = number;
+        layout("entry", false);
+        append(page, text("Вход для сотрудников", 26, INK, true), 0);
+        append(page, text(number, 15, MUTED, false), 10);
+        append(page, button("Проверить номер", true, this::resolveAccount), 18);
+        resolveAccount();
+    }
+
+    private void resolveAccount() {
+        String number = accountPhone;
+        run(() -> {
+            String saved = "";
+            if (number.equals(credentials.phone())) {
+                try {
+                    saved = credentials.token();
+                } catch (Exception error) {
+                    credentials.clear();
+                }
+            }
+            if (!saved.isEmpty()) {
+                try {
+                    JSONObject session = new Api(saved).json("/api/session", null);
+                    if (number.equals(session.optString("phone"))) return session.put("token", saved);
+                } catch (Api.ApiException error) {
+                    if (error.status != 401) throw error;
+                }
+                credentials.clear();
+            }
+            return new Api(null).json("/api/auth/account", new JSONObject().put("phone", number));
+        }, result -> {
+            if (result.has("token")) enter(result);
+            else showAuth(result.optBoolean("registered"));
+        });
+    }
+
+    private void showAuth(boolean registered) {
+        layout("login", false);
+        LinearLayout box = card(SURFACE, BORDER, 17);
+        append(page, box, 0);
+        append(box, text(registered ? "Вход" : "Вход по приглашению", 26, INK, true), 0);
+        append(box, text("Номер SIM · " + accountPhone, 14, MUTED, false), 10);
+        int passwordType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        EditText password = field(box, "Пароль", registered ? "Введите пароль" : "От 8 символов", passwordType, 128);
+        EditText repeated = registered ? null : field(box, "Подтвердите пароль", "Повторите пароль", passwordType, 128);
+        EditText email = registered ? null : field(box, "Электронная почта", "name@example.ru",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 254);
+        EditText code = registered ? null : field(box, "Код администратора", "Код из приглашения",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 32);
+        CheckBox remember = new CheckBox(this);
+        remember.setText("Запомнить пароль");
+        append(box, remember, 12);
+        append(box, button(registered ? "Войти" : "Активировать доступ", true, () -> {
+            String secret = password.getText().toString();
+            String confirmation = registered ? "" : repeated.getText().toString();
+            String address = registered ? "" : email.getText().toString().trim();
+            String invite = registered ? "" : code.getText().toString().trim();
+            boolean persist = remember.isChecked();
+            if (secret.length() < 8 || (!registered && (!secret.equals(confirmation) || address.isEmpty() || invite.isEmpty()))) {
+                notifyUser("Проверьте пароль и заполненные поля.");
+                return;
+            }
+            hideKeyboard();
+            run(() -> {
+                JSONObject request = new JSONObject().put("phone", accountPhone).put("password", secret).put("remember", persist);
+                if (!registered) request.put("confirmation", confirmation).put("email", address).put("code", invite);
+                JSONObject session = new Api(null).json(registered ? "/api/auth/login" : "/api/auth/register", request);
+                credentials.clear();
+                if (persist) {
+                    try {
+                        credentials.save(accountPhone, session.getString("token"));
+                    } catch (Exception error) {
+                        session.put("rememberFailed", true);
+                    }
+                }
+                return session;
+            }, this::enter);
+        }), 12);
+    }
+
+    private void enter(JSONObject session) {
+        api = new Api(session.optString("token"));
+        role = session.optString("role");
+        documents.clear();
+        selected = null;
+        next = null;
+        mode = null;
+        showDashboard();
+        if (session.optBoolean("rememberFailed")) notifyUser("Сеанс не удалось запомнить на этом устройстве.");
+        refresh(null);
+    }
+
+    private void logout() {
+        run(() -> api.json("/api/session/logout", new JSONObject()), result -> resetSession());
+    }
+
+    private void resetSession() {
+        credentials.clear();
+        api = null;
+        role = null;
+        documents.clear();
+        selected = null;
+        showAuth(true);
     }
 
     @Override protected void onDestroy() {
@@ -198,7 +319,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams weight = new LinearLayout.LayoutParams(0, -2, 1);
         weight.leftMargin = dp(10);
         bar.addView(brand, weight);
-        if (showSettingsAction) bar.addView(button("Настройки", false, this::showSettings));
+        if (showSettingsAction) bar.addView(button("Выйти", false, this::logout));
         append(root, bar, 0);
         TextView progress = text("Выполняем запрос…", 12, BLUE, false);
         progress.setPadding(dp(18), dp(3), dp(18), dp(7));
@@ -214,57 +335,6 @@ public final class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         page.requestFocus();
-    }
-
-    private void openLocal() {
-        localMode = true;
-        documents.clear();
-        selected = null;
-        mode = "local";
-        next = null;
-        showDashboard();
-        refresh(null);
-    }
-
-    private void showSettings() {
-        layout("settings", false);
-        append(page, button("Локальные документы", false, this::openLocal), 0);
-        LinearLayout box = card(SURFACE, BORDER, 17);
-        append(page, box, api == null ? 0 : 14);
-        append(box, text("Подключение к ЭДО", 27, INK, true), 0);
-        append(box, text("Введите адрес и ключ доступа, которые выдал администратор.", 14, MUTED, false), 8);
-        EditText address = field(box, "Адрес сервера", "https://edo.example.ru",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 300);
-        address.setText(credentials.address());
-        EditText token = field(box, "Ключ доступа", "Ключ администратора",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 256);
-        try {
-            token.setText(credentials.token());
-        } catch (Exception ignored) {
-            // Leave the field available for a new token.
-        }
-        append(box, button("Подключиться", true, () -> {
-            Api candidate;
-            String key = token.getText().toString().trim();
-            try {
-                candidate = new Api(address.getText().toString(), key);
-            } catch (IllegalArgumentException error) {
-                notifyUser(error.getMessage());
-                return;
-            }
-            hideKeyboard();
-            run(() -> {
-                JSONObject list = candidate.json("/api/documents", null);
-                credentials.save(candidate.base, key);
-                return list;
-            }, result -> {
-                api = candidate;
-                localMode = false;
-                setList(result, false);
-                showDashboard();
-            });
-        }), 18);
-        append(page, button("Подписать по ссылке", false, () -> showSigningEntry("")), 14);
     }
 
     private EditText field(LinearLayout box, String label, String hint, int type, int max) {
@@ -292,14 +362,13 @@ public final class MainActivity extends Activity {
 
     private void showDashboard() {
         layout("dashboard", true);
-        if (localMode) append(page, banner("Локальный режим · документы на этом телефоне"), 0);
-        else if ("demo".equals(mode)) append(page, banner("Демо · СМС сохраняются на тестовом сервере"), 0);
+        if ("demo".equals(mode)) append(page, banner("Локальная сеть · используйте только тестовые документы"), 0);
         LinearLayout intro = card(0xff172f57, 0, 18);
-        append(page, intro, localMode || "demo".equals(mode) ? 13 : 0);
+        append(page, intro, "demo".equals(mode) ? 13 : 0);
         append(intro, text("Документы", 31, Color.WHITE, true), 0);
         append(intro, text("Отправка и проверка подписей", 14, 0xffd0dff5, false), 7);
         append(intro, button("Новый документ", false, this::showNew), 17);
-        if (!localMode) append(page, button("Подписать по ссылке", false, () -> showSigningEntry("")), 10);
+        if ("admin".equals(role)) append(page, button("Создать код для сотрудника", false, this::createStaffCode), 12);
 
         LinearLayout heading = row();
         TextView listTitle = text("История", 21, INK, true);
@@ -327,6 +396,23 @@ public final class MainActivity extends Activity {
         if (next != null) append(page, button("Загрузить ещё", false, () -> refresh(next)), 12);
     }
 
+    private void createStaffCode() {
+        run(() -> api.json("/api/staff/invite", new JSONObject()), result -> {
+            String code = result.optString("code");
+            new AlertDialog.Builder(this).setTitle("Код для сотрудника")
+                    .setMessage(code + "\n\nКод действует сутки. Использовать его можно один раз.")
+                    .setNegativeButton("Закрыть", null)
+                    .setPositiveButton("Скопировать", (dialog, which) -> {
+                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                        ClipData clip = ClipData.newPlainText("Код для сотрудника", code);
+                        android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                        clip.getDescription().setExtras(extras);
+                        clipboard.setPrimaryClip(clip);
+                    }).show();
+        });
+    }
+
     private TextView banner(String value) {
         TextView banner = text(value, 12, 0xff214d86, true);
         banner.setBackground(shape(LIGHT_BLUE, 11, 0));
@@ -335,8 +421,7 @@ public final class MainActivity extends Activity {
     }
 
     private void refresh(String cursor) {
-        run(() -> localMode ? local.list()
-                : api.json("/api/documents" + (cursor == null ? "" : "?before=" + cursor), null), list -> {
+        run(() -> api.json("/api/documents" + (cursor == null ? "" : "?before=" + cursor), null), list -> {
             setList(list, cursor != null);
             showDashboard();
         });
@@ -361,13 +446,15 @@ public final class MainActivity extends Activity {
         LinearLayout form = card(SURFACE, BORDER, 17);
         append(page, form, 14);
         append(form, text("Новый документ", 27, INK, true), 0);
-        append(form, text(localMode ? "PDF сохранится на этом телефоне."
-                : "Клиент получит СМС со ссылкой на PDF.", 14, MUTED, false), 8);
+        append(form, text("Отправьте ссылку и код клиенту через мессенджер.", 14, MUTED, false), 8);
         draftTitle = field(form, "Название документа", "Например, акт приёма-передачи",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 120);
         draftRecipient = field(form, "ФИО клиента", "Фамилия, имя, отчество",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 120);
         draftPhone = field(form, "Телефон клиента", "+7 900 000-00-00", InputType.TYPE_CLASS_PHONE, 25);
+        draftIdentity = new CheckBox(this);
+        draftIdentity.setText("Я установил личность клиента и проверил, что этот номер принадлежит ему.");
+        append(form, draftIdentity, 12);
         append(form, button("Выбрать PDF", false, () -> {
             hideKeyboard();
             Intent request = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf");
@@ -376,157 +463,7 @@ public final class MainActivity extends Activity {
         }), 17);
         draftFilename = text("PDF до 10 МиБ", 13, MUTED, false);
         append(form, draftFilename, 7);
-        append(form, button(localMode ? "Сохранить документ" : "Отправить на подпись", true, this::submitDocument), 17);
-    }
-
-    private void showSigningEntry(String initial) {
-        layout("sign-entry", false);
-        signingLink = null;
-        signingInfo = null;
-        signingPdf = null;
-        signingPdfOpened = false;
-        signingConsent = false;
-        signingZoom = false;
-        requestAgainAt = 0;
-        append(page, button("Назад", false, this::goHome), 0);
-        LinearLayout box = card(SURFACE, BORDER, 17);
-        append(page, box, 14);
-        append(box, text("Подписать документ", 27, INK, true), 0);
-        EditText address = field(box, "Ссылка из СМС", "https://…",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 512);
-        address.setText(initial);
-        append(box, button("Открыть документ", true, () -> openSigningLink(address.getText().toString())), 17);
-    }
-
-    private void openSigningLink(String value) {
-        Api.SigningLink link;
-        try {
-            link = new Api.SigningLink(value);
-        } catch (IllegalArgumentException error) {
-            notifyUser(error.getMessage());
-            return;
-        }
-        hideKeyboard();
-        run(() -> link.json("info", null), result -> {
-            signingLink = link;
-            signingInfo = result;
-            showSigningDocument();
-        });
-    }
-
-    private void showSigningDocument() {
-        layout("sign-document", false);
-        append(page, button("Назад", false, () -> showSigningEntry(signingLink.api.base + signingLink.path)), 0);
-        if (signingInfo.optBoolean("demo")) append(page, banner("Демо · СМС сохраняются на тестовом сервере"), 12);
-        LinearLayout doc = card(SURFACE, BORDER, 17);
-        append(page, doc, 14);
-        boolean signed = !signingInfo.isNull("signed");
-        append(doc, text(signed ? "Подписано" : "Документ на подпись", 13,
-                signed ? 0xff126347 : BLUE, true), 0);
-        append(doc, text(signingInfo.optString("title"), 27, INK, true), 8);
-        if (signed) {
-            append(doc, text("Подтверждено " + date(signingInfo.optLong("signed")), 14, MUTED, false), 8);
-        } else {
-            append(doc, text("Код поступит на номер " + signingInfo.optString("phone") + ".", 14, MUTED, false), 8);
-        }
-        append(doc, button("Просмотреть PDF", false, () -> openSigningPdf(0)), 16);
-        if (signed) return;
-
-        LinearLayout box = card(SURFACE, BORDER, 17);
-        append(page, box, 14);
-        append(box, text("Подтверждение подписи", 20, INK, true), 0);
-        append(box, button("Соглашение об использовании ПЭП", false, () ->
-                new AlertDialog.Builder(this).setTitle("Соглашение об использовании ПЭП")
-                        .setMessage(signingInfo.optString("agreement")).setPositiveButton("Закрыть", null).show()), 14);
-        CheckBox consent = new CheckBox(this);
-        consent.setText("Я ознакомился с документом и принимаю соглашение об использовании ПЭП.");
-        consent.setTextColor(INK);
-        consent.setTextSize(14);
-        consent.setMinHeight(dp(49));
-        consent.setChecked(signingConsent);
-        consent.setEnabled(signingPdfOpened);
-        append(box, consent, 12);
-        if (!signingPdfOpened) append(box, text("Откройте PDF, чтобы продолжить.", 13, MUTED, false), 6);
-
-        Button request = button("Получить код по СМС", false, this::requestSigningCode);
-        append(box, request, 13);
-        EditText code = field(box, "Шестизначный код", "Введите код из СМС",
-                InputType.TYPE_CLASS_NUMBER, 6);
-        Button sign = button("Подписать документ", true, () -> confirmSignature(code.getText().toString()));
-        append(box, sign, 14);
-        Runnable update = () -> {
-            boolean available = signingPdfOpened && signingConsent;
-            for (View control : new View[]{request, code, sign}) {
-                control.setEnabled(available);
-                control.setAlpha(available ? 1f : 0.62f);
-            }
-        };
-        consent.setOnCheckedChangeListener((view, checked) -> {
-            signingConsent = checked;
-            update.run();
-        });
-        update.run();
-    }
-
-    private void openSigningPdf(int index) {
-        run(() -> {
-            byte[] bytes = signingPdf == null ? signingLink.pdf() : signingPdf;
-            PdfPage result = PdfPage.render(getCacheDir(), bytes, index);
-            signingPdf = bytes;
-            return result;
-        }, result -> {
-            signingPdfOpened = true;
-            showPdfPage(result);
-        });
-    }
-
-    private void showPdfPage(PdfPage item) {
-        layout("sign-pdf", false);
-        append(page, button("К подписанию", false, this::showSigningDocument), 0);
-        append(page, text("Страница " + (item.index + 1) + " из " + item.count, 15, INK, true), 13);
-        append(page, button(signingZoom ? "Уменьшить" : "Увеличить", false, () -> {
-            signingZoom = !signingZoom;
-            showPdfPage(item);
-        }), 8);
-        ImageView image = new ImageView(this);
-        image.setImageBitmap(item.image);
-        image.setContentDescription("Страница PDF " + (item.index + 1));
-        image.setAdjustViewBounds(true);
-        if (signingZoom) {
-            HorizontalScrollView horizontal = new HorizontalScrollView(this);
-            horizontal.setFillViewport(true);
-            horizontal.addView(image, new HorizontalScrollView.LayoutParams(item.image.getWidth(), -2));
-            append(page, horizontal, 10);
-        } else {
-            append(page, image, 10);
-        }
-        if (item.index > 0) append(page, button("Предыдущая страница", false, () -> openSigningPdf(item.index - 1)), 8);
-        if (item.index + 1 < item.count) append(page, button("Следующая страница", false, () -> openSigningPdf(item.index + 1)), 8);
-    }
-
-    private void requestSigningCode() {
-        long remaining = (requestAgainAt - android.os.SystemClock.elapsedRealtime() + 999) / 1000;
-        if (remaining > 0) {
-            notifyUser("Запросите новый код через " + remaining + " с.");
-            return;
-        }
-        run(() -> signingLink.json("code", new JSONObject()), result -> {
-            requestAgainAt = android.os.SystemClock.elapsedRealtime() + 1000L * result.optInt("resendAfterSeconds", 60);
-            notifyUser("Код отправлен. Он действует 5 минут.");
-        });
-    }
-
-    private void confirmSignature(String code) {
-        if (!code.matches("\\d{6}")) {
-            notifyUser("Введите шестизначный код из СМС.");
-            return;
-        }
-        hideKeyboard();
-        run(() -> {
-            JSONObject result = signingLink.json("sign", new JSONObject().put("code", code).put("consent", true));
-            signingInfo.put("signed", Instant.parse(result.getString("signedAt")).toEpochMilli());
-            return signingInfo;
-        }, result -> showSigningDocument());
+        append(form, button("Отправить на подпись", true, this::submitDocument), 17);
     }
 
     private void submitDocument() {
@@ -541,6 +478,10 @@ public final class MainActivity extends Activity {
             notifyUser("Выберите файл PDF.");
             return;
         }
+        if (!draftIdentity.isChecked()) {
+            notifyUser("Подтвердите, что номер принадлежит клиенту.");
+            return;
+        }
         hideKeyboard();
         if (draftId == null) draftId = UUID.randomUUID().toString();
         String id = draftId;
@@ -549,14 +490,14 @@ public final class MainActivity extends Activity {
             InputStream input = getContentResolver().openInputStream(source);
             if (input == null) throw new Api.ApiException("Не удалось прочитать выбранный PDF.");
             byte[] bytes = Api.read(input, Api.MAX_PDF);
-            if (localMode) return local.create(id, title, recipient, phone, bytes);
             JSONObject payload = new JSONObject()
                     .put("id", id).put("title", title).put("recipient", recipient).put("phone", phone)
+                    .put("identityConfirmed", true)
                     .put("pdf", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP));
             return api.json("/api/documents", payload);
         }, doc -> {
             openDetails(doc);
-            if (!localMode) sendInvitation();
+            sendInvitation();
         });
     }
 
@@ -580,32 +521,23 @@ public final class MainActivity extends Activity {
         append(box, text(doc.optString("title"), 27, INK, true), 7);
         append(box, text(doc.optString("recipient") + "\n" + doc.optString("phone"), 15, MUTED, false), 10);
         append(box, text("Создан " + date(doc.optLong("created")), 13, MUTED, false), 12);
-        if ("pending".equals(status) && !localMode) {
+        if ("pending".equals(status)) {
             append(box, text("Ссылка действует до " + date(doc.optLong("expires")), 13, MUTED, false), 6);
         }
         if ("signed".equals(status)) {
-            append(box, text((localMode ? "Подтверждение внесено " : "Подписано ") + date(doc.optLong("signed")), 13, MUTED, false), 6);
+            append(box, text("Подписано " + date(doc.optLong("signed")), 13, MUTED, false), 6);
         }
         append(page, button("Сохранить PDF", true, () -> export("pdf", "application/pdf", safeTitle(doc) + ".pdf")), 14);
         if ("signed".equals(status)) {
-            append(page, button(localMode ? "Сохранить запись о подтверждении" : "Сохранить протокол подписи", false,
+            append(page, button("Сохранить протокол подписи", false,
                     () -> export("evidence", "application/json", safeTitle(doc) + "-подпись.json")), 8);
         }
-        if (localMode) {
-            if ("pending".equals(status)) addLocalActions(doc);
-            return;
-        }
-        if ("pending".equals(status)) {
-            String delivery = doc.optString("invitation");
-            if (!"accepted".equals(delivery)) append(page, button("Отправить ссылку по СМС", true, this::sendInvitation), 8);
-            append(page, button("Поделиться ссылкой", false, () -> {
-                Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain");
-                intent.putExtra(Intent.EXTRA_TEXT, "Документ на подпись в Kvartal Group ЭДО\n" + doc.optString("link"));
-                startActivity(Intent.createChooser(intent, "Поделиться ссылкой"));
-            }), 8);
+        if ("pending".equals(status) || "draft".equals(status) || "expired".equals(status)) {
+            append(page, button("draft".equals(status) ? "Поделиться ссылкой и кодом" : "Выпустить новую ссылку и код",
+                    true, this::sendInvitation), 8);
             append(page, button("Отозвать ссылку", false, () -> new AlertDialog.Builder(this)
                     .setTitle("Отозвать ссылку?")
-                    .setMessage("Клиент потеряет доступ к документу.")
+                    .setMessage("Клиент потеряет доступ к подписанию.")
                     .setNegativeButton("Назад", null)
                     .setPositiveButton("Отозвать", (dialog, which) ->
                             run(() -> api.json(path() + "/cancel", new JSONObject()), this::openDetails))
@@ -615,50 +547,18 @@ public final class MainActivity extends Activity {
                 () -> run(() -> api.json(path(), null), this::openDetails)), 8);
     }
 
-    private void addLocalActions(JSONObject doc) {
-        append(page, text("Передайте клиенту PDF отдельно. Отправьте код по СМС и внесите его после ответа клиента.",
-                14, MUTED, false), 12);
-        String id = doc.optString("id");
-        append(page, button("Создать СМС с кодом", false, () -> run(() -> local.issue(id), code -> {
-            String message = "Kvartal Group ЭДО. Документ «" + doc.optString("title")
-                    + "». Если согласны с документом, ответьте на это СМС: Подтверждаю, код " + code + ".";
-            Intent sms = new Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", doc.optString("phone"), null))
-                    .putExtra("sms_body", message);
-            try {
-                startActivity(sms);
-            } catch (android.content.ActivityNotFoundException error) {
-                new AlertDialog.Builder(this).setTitle("Текст СМС").setMessage(message)
-                        .setPositiveButton("Закрыть", null).show();
-            }
-        })), 8);
-        EditText code = field(page, "Код из ответа клиента", "6 цифр", InputType.TYPE_CLASS_NUMBER, 6);
-        append(page, button("Записать подтверждение", true, () -> {
-            String response = code.getText().toString();
-            if (!response.matches("[0-9]{6}")) {
-                notifyUser("Введите шесть цифр из ответа клиента.");
-                return;
-            }
-            hideKeyboard();
-            run(() -> local.confirm(id, response), this::openDetails);
-        }), 12);
-    }
-
     private void sendInvitation() {
-        String documentPath = path();
-        run(() -> {
-            try {
-                return api.json(documentPath + "/invite", new JSONObject());
-            } catch (Exception error) {
-                JSONObject latest = api.json(documentPath, null);
-                if (!"accepted".equals(latest.optString("invitation"))) {
-                    latest.put("notification", errorMessage(error));
-                }
-                return latest;
-            }
-        }, doc -> {
+        String target = path();
+        run(() -> api.json(target + "/invite", new JSONObject()), doc -> {
+            String link = doc.optString("link");
+            String code = doc.optString("code");
+            doc.remove("link");
+            doc.remove("code");
             openDetails(doc);
-            notifyUser(doc.optString("notification",
-                    "demo".equals(mode) ? "СМС сохранено на тестовом сервере." : "СМС принято к отправке."));
+            String message = "Kvartal Group ЭДО\nДокумент на подпись: " + doc.optString("title")
+                    + "\nСсылка действует 1 час: " + link + "\nКод подписи: " + code;
+            Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message);
+            startActivity(Intent.createChooser(share, "Выберите мессенджер и чат клиента"));
         });
     }
 
@@ -698,7 +598,7 @@ public final class MainActivity extends Activity {
         if (request == SAVE_FILE && exportPath != null) {
             String destination = exportPath;
             run(() -> {
-                byte[] bytes = localMode ? local.download(destination) : api.download(destination);
+                byte[] bytes = api.download(destination);
                 try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
                     if (output == null) throw new Api.ApiException("Не удалось открыть место сохранения.");
                     output.write(bytes);
@@ -710,22 +610,17 @@ public final class MainActivity extends Activity {
 
     private static String statusLabel(JSONObject doc) {
         switch (doc.optString("status")) {
-            case "signed": return doc.optBoolean("local") ? "Подтверждение записано вручную" : "Подписан";
+            case "signed": return "Подписан";
             case "cancelled": return "Отозван";
             case "expired": return "Ссылка истекла";
-            default:
-                switch (doc.optString("invitation")) {
-                    case "accepted": return "Ожидает подписи";
-                    case "failed": return "Ошибка отправки СМС";
-                    case "sending": return "Отправка СМС";
-                    default: return "Готов к отправке";
-                }
+            case "pending": return "Ожидает подписи";
+            default: return "Готов к отправке";
         }
     }
 
     private static int statusColor(JSONObject doc) {
         if ("signed".equals(doc.optString("status"))) return 0xff126347;
-        if ("failed".equals(doc.optString("invitation"))) return RED;
+        if ("expired".equals(doc.optString("status"))) return RED;
         return BLUE;
     }
 
@@ -765,6 +660,9 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     setBusy(false);
+                    if (api != null && error instanceof Api.ApiException && ((Api.ApiException) error).status == 401) {
+                        resetSession();
+                    }
                     notifyUser(errorMessage(error));
                 });
             }
@@ -778,26 +676,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (busy) return;
-        switch (screen) {
-            case "sign-pdf": showSigningDocument(); break;
-            case "sign-document": showSigningEntry(signingLink.api.base + signingLink.path); break;
-            case "sign-entry": goHome(); break;
-            default:
-                if ("settings".equals(screen)) goHome();
-                else if ((api != null || localMode) && !"dashboard".equals(screen)) showDashboard();
-                else super.onBackPressed();
-        }
-    }
-
-    private void goHome() {
-        signingLink = null;
-        signingInfo = null;
-        signingPdf = null;
-        if (api == null && !localMode) {
-            openLocal();
-        } else {
-            showDashboard();
-            refresh(null);
-        }
+        if (api != null && !"dashboard".equals(screen)) showDashboard();
+        else super.onBackPressed();
     }
 }

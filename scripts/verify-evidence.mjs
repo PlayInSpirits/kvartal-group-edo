@@ -9,7 +9,7 @@ try {
     throw new Error('Укажите EDO_EVIDENCE_KEY, путь к исходному PDF и путь к протоколу JSON.');
   }
   const { record, serverHmacSha256 } = JSON.parse(readFileSync(recordPath, 'utf8'));
-  if (record?.version !== 1 || record.method !== 'SMS_OTP' || record.consent !== true ||
+  if (record?.version !== 1 || !['SMS_OTP', 'MESSENGER_OTP'].includes(record.method) || record.consent !== true ||
       typeof record.agreement !== 'string' || typeof serverHmacSha256 !== 'string' ||
       !equal(serverHmacSha256, mac(key, `evidence:${JSON.stringify(record)}`)) ||
       record.agreementSha256 !== sha256(record.agreement) ||
