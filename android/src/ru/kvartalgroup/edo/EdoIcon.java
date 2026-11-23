@@ -28,12 +28,6 @@ final class EdoIcon extends View {
         canvas.translate((getWidth() - size) / 2, (getHeight() - size) / 2);
         canvas.scale(size / 24, size / 24);
         switch (kind) {
-            case "clients":
-                canvas.drawCircle(9, 8, 3, paint);
-                canvas.drawArc(3, 12.5f, 15, 22.5f, 181, 178, false, paint);
-                canvas.drawArc(13, 5, 20, 11, -85, 173, false, paint);
-                canvas.drawArc(13, 12.5f, 22, 22.5f, 270, 88, false, paint);
-                break;
             case "team":
                 canvas.drawLine(12, 2.8f, 5, 6, paint);
                 canvas.drawLine(12, 2.8f, 19, 6, paint);

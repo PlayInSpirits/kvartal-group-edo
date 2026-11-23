@@ -14,6 +14,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.InputFilter;
@@ -24,9 +26,11 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
@@ -59,19 +63,26 @@ public final class MainActivity extends Activity {
     private static final int SAVE_FILE = 11;
     private static final int PERMISSION_SIM = 12;
 
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newFixedThreadPool(2);
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<JSONObject> documents = new ArrayList<>();
-    private final ArrayList<JSONObject> clients = new ArrayList<>();
+    private final Runnable showProgress = () -> {
+        if (this.busy) this.activityIndicator.setVisibility(View.VISIBLE);
+    };
+    private final Runnable pollInvitations = this::pollInvitationState;
     private Credentials credentials;
     private Api api;
     private String accountPhone;
     private String role;
     private LinearLayout page;
+    private LinearLayout navigationBar;
     private ScrollView pageScroll;
     private View activityIndicator;
     private String screen, mode, next, draftId, exportPath;
-    private String query = "", filter = "all", nextClient;
-    private JSONObject counts, clientFilter, team;
+    private String query = "", filter = "all", navigationSelection;
+    private JSONObject counts, team, invitationList;
+    private int journalScroll;
+    private int requestGeneration;
     private JSONObject selected;
     private byte[] previewPdf;
     private Uri draftPdf;
@@ -80,7 +91,7 @@ public final class MainActivity extends Activity {
     private TextView draftFilename;
     private CheckBox draftIdentity;
     private DeliveryControls draftDelivery;
-    private boolean busy;
+    private boolean busy, resumed, checkingInvitations;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -237,7 +248,7 @@ public final class MainActivity extends Activity {
         mode = null;
         showDashboard();
         if (session.optBoolean("rememberFailed")) notifyUser("Сеанс не удалось запомнить на этом устройстве.");
-        refresh(null);
+        refresh(null, false);
     }
 
     private void logout() {
@@ -249,20 +260,34 @@ public final class MainActivity extends Activity {
         api = null;
         role = null;
         clearWorkspace();
-        showAuth(true);
+        choosePhone(accountPhone);
     }
 
     private void clearWorkspace() {
         documents.clear();
-        clients.clear();
-        selected = clientFilter = counts = team = null;
-        next = nextClient = null;
+        selected = counts = team = invitationList = null;
+        next = null;
+        journalScroll = 0;
+        navigationSelection = null;
         previewPdf = null;
         query = "";
         filter = "all";
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        main.post(pollInvitations);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        main.removeCallbacks(pollInvitations);
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
         worker.shutdownNow();
         super.onDestroy();
     }
@@ -359,7 +384,30 @@ public final class MainActivity extends Activity {
     }
 
     private void layout(String screenName, boolean navigation) {
+        if (page == null) buildWorkspace();
+        boolean sameScreen = screenName.equals(screen);
+        int scroll = sameScreen ? pageScroll.getScrollY() : 0;
+        if (!sameScreen && "dashboard".equals(screen)) journalScroll = pageScroll.getScrollY();
+        if (!sameScreen && "dashboard".equals(screenName)) scroll = journalScroll;
         screen = screenName;
+        page.removeAllViews();
+        if (navigation && !screenName.equals(navigationSelection)) {
+            navigationBar.removeAllViews();
+            addNavigation(navigationBar, screenName);
+            navigationSelection = screenName;
+        }
+        navigationBar.setVisibility(navigation ? View.VISIBLE : View.GONE);
+        if (!sameScreen) page.requestFocus();
+        restoreScroll(screenName, scroll);
+    }
+
+    private void restoreScroll(String target, int position) {
+        pageScroll.post(() -> {
+            if (target.equals(screen)) pageScroll.scrollTo(0, position);
+        });
+    }
+
+    private void buildWorkspace() {
         LinearLayout root = vertical();
         root.setBackgroundColor(BG);
         LinearLayout bar = row();
@@ -375,22 +423,25 @@ public final class MainActivity extends Activity {
         weight.leftMargin = dp(10);
         bar.addView(brand, weight);
         append(root, bar, 0);
-        TextView progress = text("Выполняем запрос…", 12, ACCENT, false);
-        progress.setPadding(dp(18), dp(3), dp(18), dp(7));
-        progress.setVisibility(busy ? View.VISIBLE : View.GONE);
-        append(root, progress, 0);
-        activityIndicator = progress;
-        ScrollView scroll = new ScrollView(this);
-        pageScroll = scroll;
-        scroll.setFillViewport(true);
+        pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(true);
         page = vertical();
         page.setPadding(dp(18), dp(8), dp(18), dp(24));
         page.setFocusableInTouchMode(true);
-        scroll.addView(page, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (navigation) addNavigation(root, screenName);
-        setContentView(root);
-        page.requestFocus();
+        pageScroll.addView(page, new ScrollView.LayoutParams(-1, -2));
+        root.addView(pageScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        navigationBar = vertical();
+        append(root, navigationBar, 0);
+        FrameLayout shell = new FrameLayout(this);
+        shell.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        progress.setContentDescription("Выполняем запрос");
+        progress.setVisibility(View.INVISIBLE);
+        shell.addView(progress, new FrameLayout.LayoutParams(-1, dp(4), Gravity.TOP));
+        activityIndicator = progress;
+        setContentView(shell);
     }
 
     private void addNavigation(LinearLayout root, String active) {
@@ -401,7 +452,6 @@ public final class MainActivity extends Activity {
         units.setBackgroundColor(SURFACE);
         units.setPadding(dp(8), dp(6), dp(8), dp(7));
         addTab(units, "Документы", "dashboard", active, this::openDocuments);
-        addTab(units, "Клиенты", "clients", active, () -> loadClients(null));
         if ("admin".equals(role)) addTab(units, "Команда", "team", active, this::loadTeam);
         addTab(units, "Профиль", "profile", active, this::showProfile);
         append(root, units, 0);
@@ -455,13 +505,10 @@ public final class MainActivity extends Activity {
 
     private void showDashboard() {
         layout("dashboard", true);
-        if (clientFilter != null) append(page, button("← Клиенты", false, () -> loadClients(null)), 0);
         LinearLayout intro = gradientCard();
-        append(page, intro, clientFilter == null ? 1 : 12);
-        gradientHeading(intro, clientFilter == null ? "Документы" : clientFilter.optString("recipient"), "signing", 29);
-        String description = clientFilter == null
-                ? ("demo".equals(mode) ? "Тестовый контур в локальной сети" : "Отправка и контроль подписей")
-                : clientFilter.optString("phone");
+        append(page, intro, 1);
+        gradientHeading(intro, "Документы", "signing", 29);
+        String description = "demo".equals(mode) ? "Тестовый контур в локальной сети" : "Отправка и контроль подписей";
         append(intro, text(description, 13, 0xfff0eaff, false), 8);
         Button create = button("＋  Новый документ", false, this::showNew);
         create.setTextColor(ACCENT);
@@ -471,9 +518,9 @@ public final class MainActivity extends Activity {
         addFilters();
         LinearLayout heading = row();
         heading.addView(text("Журнал", 21, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-        heading.addView(button("Обновить", false, () -> refresh(null)));
+        heading.addView(button("Обновить", false, () -> refresh(null, true)));
         append(page, heading, 10);
-        if (documents.isEmpty()) {
+        if (counts != null && documents.isEmpty()) {
             boolean initial = "all".equals(filter) && query.isEmpty();
             emptyState("dashboard", initial ? "Пока нет документов" : "Документы не найдены",
                     initial ? "Загрузите PDF, чтобы отправить его клиенту на подпись." : "Измените запрос или выберите другой статус.");
@@ -502,7 +549,7 @@ public final class MainActivity extends Activity {
             append(item, footer, 10);
             append(page, item, 9);
         }
-        if (next != null) append(page, button("Загрузить ещё", false, () -> refresh(next)), 12);
+        if (next != null) append(page, button("Загрузить ещё", false, () -> refresh(next, true)), 12);
     }
 
     private void addSearch() {
@@ -522,7 +569,7 @@ public final class MainActivity extends Activity {
         Runnable apply = () -> {
             query = search.getText().toString().trim();
             hideKeyboard();
-            refresh(null);
+            refresh(null, false);
         };
         search.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH || busy) return false;
@@ -553,7 +600,7 @@ public final class MainActivity extends Activity {
             String label = labels[i] + (counts == null ? "" : "  " + counts.optInt(state));
             Button chip = button(label, selected, () -> {
                 filter = state;
-                refresh(null);
+                refresh(null, false);
             });
             chip.setMinimumHeight(dp(43));
             chip.setMinHeight(dp(43));
@@ -606,26 +653,18 @@ public final class MainActivity extends Activity {
     }
 
     private void openDocuments() {
-        clientFilter = null;
-        query = "";
-        filter = "all";
-        documents.clear();
-        counts = null;
-        next = null;
         showDashboard();
-        refresh(null);
+        refresh(null, true);
     }
 
-    private void refresh(String cursor) {
+    private void refresh(String cursor, boolean preserveScroll) {
         Uri.Builder request = new Uri.Builder().path("/api/documents")
                 .appendQueryParameter("status", filter).appendQueryParameter("q", query);
         if (cursor != null) request.appendQueryParameter("before", cursor);
-        if (clientFilter != null) request.appendQueryParameter("phone", clientFilter.optString("phone"));
-        int scroll = cursor == null ? 0 : pageScroll.getScrollY();
         run(() -> api.json(request.build().toString(), null), list -> {
             setList(list, cursor != null);
             showDashboard();
-            if (scroll > 0) pageScroll.post(() -> pageScroll.scrollTo(0, scroll));
+            if (!preserveScroll) restoreScroll("dashboard", 0);
         });
     }
 
@@ -644,51 +683,49 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void loadClients(String cursor) {
-        int scroll = cursor == null ? 0 : pageScroll.getScrollY();
-        if (!"clients".equals(screen)) showClients();
-        run(() -> api.json("/api/clients" + (cursor == null ? "" : "?before=" + cursor), null), result -> {
-            if (cursor == null) clients.clear();
-            readItems(clients, result.optJSONArray("clients"));
-            nextClient = result.isNull("next") ? null : result.optString("next", null);
-            showClients();
-            if (scroll > 0) pageScroll.post(() -> pageScroll.scrollTo(0, scroll));
-        });
-    }
-
-    private void showClients() {
-        layout("clients", true);
-        append(page, text("Клиенты", 28, INK, true), 0);
-        append(page, button("Обновить", false, () -> loadClients(null)), 14);
-        if (clients.isEmpty()) emptyState("clients", "Пока нет клиентов",
-                "Клиент появится здесь после сохранения первого документа.");
-        for (JSONObject client : clients) {
-            LinearLayout item = card(SURFACE, BORDER, 15);
-            clickable(item, SURFACE, 19, BORDER);
-            item.setOnClickListener(view -> {
-                if (busy) return;
-                clientFilter = client;
-                query = "";
-                filter = "all";
-                documents.clear();
-                counts = null;
-                next = null;
-                showDashboard();
-                refresh(null);
-            });
-            append(item, text(client.optString("recipient"), 17, INK, true), 0);
-            append(item, text(client.optString("phone"), 14, MUTED, false), 8);
-            append(item, text("Документов · " + client.optInt("documents"), 12, ACCENT, true), 8);
-            append(page, item, 10);
-        }
-        if (nextClient != null) append(page, button("Загрузить ещё", false, () -> loadClients(nextClient)), 12);
-    }
-
     private void loadTeam() {
         if (!"team".equals(screen)) showTeam();
-        run(() -> api.json("/api/staff", null), result -> {
+        run(() -> api.json("/api/staff", null), result -> updateTeam("team", result));
+    }
+
+    private void updateTeam(String target, JSONObject result) {
+        boolean codes = "codes".equals(target);
+        JSONObject previous = codes ? invitationList : team;
+        if (target.equals(screen) && previous != null && previous.toString().equals(result.toString())) return;
+        if (codes) {
+            invitationList = result;
+            showInvitationCodes(result.optJSONArray("codes"));
+        } else {
             team = result;
             showTeam();
+        }
+    }
+
+    private void pollInvitationState() {
+        if (!resumed) return;
+        main.postDelayed(pollInvitations, 4000);
+        if (busy || checkingInvitations || api == null || !"admin".equals(role)
+                || !("team".equals(screen) || "codes".equals(screen))) return;
+        Api session = api;
+        String target = screen;
+        int generation = requestGeneration;
+        String path = "codes".equals(target) ? "/api/staff/invitations" : "/api/staff";
+        checkingInvitations = true;
+        worker.execute(() -> {
+            JSONObject result;
+            try {
+                result = session.json(path, null);
+            } catch (Exception ignored) {
+                result = null;
+            }
+            JSONObject fresh = result;
+            main.post(() -> {
+                checkingInvitations = false;
+                if (fresh != null && resumed && !busy && api == session
+                        && requestGeneration == generation && target.equals(screen)) {
+                    updateTeam(target, fresh);
+                }
+            });
         });
     }
 
@@ -715,7 +752,7 @@ public final class MainActivity extends Activity {
     }
 
     private void loadInvitationCodes() {
-        run(() -> api.json("/api/staff/invitations", null), result -> showInvitationCodes(result.optJSONArray("codes")));
+        run(() -> api.json("/api/staff/invitations", null), result -> updateTeam("codes", result));
     }
 
     private void showInvitationCodes(JSONArray invitations) {
@@ -793,12 +830,6 @@ public final class MainActivity extends Activity {
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 120);
         draftRecipient = field(form, "ФИО клиента · необязательно", "Фамилия, имя, отчество",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 120);
-        if (clientFilter != null) {
-            String phone = clientFilter.optString("phone");
-            String name = clientFilter.optString("recipient");
-            if (!phone.equals(name)) draftRecipient.setText(name);
-            draftPhone.setText(phone);
-        }
         draftIdentity = new CheckBox(this);
         draftIdentity.setText("Я установил личность клиента и проверил его номер.");
         append(form, draftIdentity, 12);
@@ -878,8 +909,7 @@ public final class MainActivity extends Activity {
 
     private void returnToDocuments() {
         previewPdf = null;
-        showDashboard();
-        refresh(null);
+        openDocuments();
     }
 
     private void openDetails(JSONObject doc) {
@@ -913,6 +943,7 @@ public final class MainActivity extends Activity {
         addSideAction(fileButtons, "Сохранить PDF", () -> export("pdf", "application/pdf", safeTitle(doc) + ".pdf"));
         append(files, fileButtons, 12);
         if ("signed".equals(status)) {
+            append(files, text("Сохраните исходный PDF вместе с протоколом подписи.", 13, MUTED, false), 11);
             append(files, button("Сохранить протокол подписи", false,
                     () -> export("evidence", "application/json", safeTitle(doc) + "-подпись.json")), 8);
         }
@@ -1002,7 +1033,7 @@ public final class MainActivity extends Activity {
             openDetails(doc);
             if (preview == null) notifyUser("Провайдер принял сообщение для " + channelLabel(channel) + ".");
             else new AlertDialog.Builder(this).setTitle("Предпросмотр сообщения · " + channelLabel(channel))
-                    .setMessage(preview.optString("text") + "\n\nКанал доставки ещё не подключён.")
+                    .setMessage(preview.optString("text") + "\n\nДля доставки настройте этот канал edna Pulse на сервере.")
                     .setNegativeButton("Закрыть", null)
                     .setPositiveButton("Открыть тестовое подписание", (dialog, which) -> openTestLink(preview.optString("link")))
                     .show();
@@ -1115,6 +1146,7 @@ public final class MainActivity extends Activity {
 
     private <T> void run(Task<T> task, Result<T> success) {
         if (busy) return;
+        requestGeneration++;
         setBusy(true);
         worker.execute(() -> {
             try {
@@ -1139,7 +1171,9 @@ public final class MainActivity extends Activity {
 
     private void setBusy(boolean value) {
         busy = value;
-        activityIndicator.setVisibility(value ? View.VISIBLE : View.GONE);
+        main.removeCallbacks(showProgress);
+        if (value) main.postDelayed(showProgress, 140);
+        else activityIndicator.setVisibility(View.INVISIBLE);
     }
 
     @Override public void onBackPressed() {
@@ -1147,7 +1181,6 @@ public final class MainActivity extends Activity {
         if ("pdf".equals(screen)) closePdf();
         else if ("codes".equals(screen)) loadTeam();
         else if ("new".equals(screen) || "details".equals(screen)) returnToDocuments();
-        else if ("dashboard".equals(screen) && clientFilter != null) loadClients(null);
         else if (api != null && !"dashboard".equals(screen)) openDocuments();
         else super.onBackPressed();
     }

@@ -108,8 +108,8 @@ export async function staffService(db, config) {
     const hash = await passwordHash(input.password);
     return transaction(db, () => {
       const now = Date.now();
-      const invite = db.prepare('UPDATE invitations SET used = ?, sealed_code = NULL WHERE digest = ? AND expires > ? AND used IS NULL')
-        .run(now, digest, now);
+      const invite = db.prepare('DELETE FROM invitations WHERE digest = ? AND expires > ? AND used IS NULL')
+        .run(digest, now);
       if (!invite.changes) throw new RequestError(403, 'Код недействителен, истёк или уже использован.');
       if (db.prepare('SELECT 1 FROM staff WHERE phone = ?').get(number)) {
         throw new RequestError(409, 'Номер уже зарегистрирован.');
@@ -141,7 +141,7 @@ export async function staffService(db, config) {
     const code = randomToken(16);
     const now = Date.now();
     return transaction(db, () => {
-      db.prepare('DELETE FROM invitations WHERE expires <= ?').run(now);
+      db.prepare('DELETE FROM invitations WHERE expires <= ? OR used IS NOT NULL').run(now);
       const count = db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE used IS NULL').get().n;
       if (count >= 30) throw new RequestError(429, 'Слишком много действующих кодов.');
       const expires = now + 24 * hour;

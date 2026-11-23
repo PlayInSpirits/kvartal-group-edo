@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.kvartalgroup.edo" android:versionCode="501" android:versionName="0.05-1">
+    package="ru.kvartalgroup.edo" android:versionCode="600" android:versionName="0.06">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS"/>
