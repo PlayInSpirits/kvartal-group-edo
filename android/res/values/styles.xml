@@ -3,11 +3,11 @@
     <string name="app_name">Kvartal Group ЭДО</string>
     <style name="EdoTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#A52137</item>
-        <item name="android:statusBarColor">#F8F5F6</item>
+        <item name="android:colorAccent">#5C37DE</item>
+        <item name="android:statusBarColor">#F6F5FC</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:windowBackground">#F8F5F6</item>
+        <item name="android:windowBackground">#F6F5FC</item>
     </style>
 </resources>

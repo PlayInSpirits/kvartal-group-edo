@@ -54,7 +54,12 @@ export function loadConfig(env) {
     cert: readFileSync(env.EDO_TLS_CERT),
     key: readFileSync(env.EDO_TLS_KEY)
   } : null;
-  return { demo, port, staffPort, base: base.origin, bind, admin, password, secret, agreement, dataDir, tls };
+  const delivery = {
+    key: env.EDNA_API_KEY || '',
+    telegram: env.EDNA_TELEGRAM_CHANNEL || '',
+    max: env.EDNA_MAX_CHANNEL || ''
+  };
+  return { demo, port, staffPort, base: base.origin, bind, admin, password, secret, agreement, dataDir, tls, delivery };
 }
 
 export function openStore(dataDir) {
@@ -65,25 +70,43 @@ export function openStore(dataDir) {
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS staff (
       phone TEXT PRIMARY KEY, email TEXT, password TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('admin', 'employee')), created INTEGER NOT NULL
+      role TEXT NOT NULL CHECK(role IN ('admin', 'employee')), created INTEGER NOT NULL, full_name TEXT
     );
     CREATE TABLE IF NOT EXISTS sessions (
       digest TEXT PRIMARY KEY, phone TEXT NOT NULL REFERENCES staff(phone),
       expires INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS invitations (
-      digest TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER
+      digest TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER, sealed_code TEXT
     );
     CREATE TABLE IF NOT EXISTS documents (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES staff(phone),
       title TEXT NOT NULL, recipient TEXT NOT NULL, phone TEXT NOT NULL, pdf BLOB NOT NULL,
       sha256 TEXT NOT NULL, agreement TEXT NOT NULL, created INTEGER NOT NULL,
       token TEXT UNIQUE, challenge TEXT, invited INTEGER, invited_by TEXT, expires INTEGER,
-      attempts INTEGER NOT NULL DEFAULT 0, cancelled INTEGER, signed INTEGER, evidence TEXT
+      attempts INTEGER NOT NULL DEFAULT 0, cancelled INTEGER, signed INTEGER, evidence TEXT,
+      code_length INTEGER NOT NULL DEFAULT 6, delivery_id TEXT, delivery_at INTEGER,
+      delivery_state TEXT, delivery_channel TEXT
     );
     CREATE INDEX IF NOT EXISTS documents_created ON documents(created DESC, id DESC);
     CREATE INDEX IF NOT EXISTS documents_owner ON documents(owner, created DESC, id DESC);
   `);
+  transaction(db, () => {
+    const columns = {
+      staff: { full_name: 'TEXT' },
+      invitations: { sealed_code: 'TEXT' },
+      documents: {
+        code_length: 'INTEGER NOT NULL DEFAULT 6', delivery_id: 'TEXT', delivery_at: 'INTEGER',
+        delivery_state: 'TEXT', delivery_channel: 'TEXT'
+      }
+    };
+    for (const [table, additions] of Object.entries(columns)) {
+      const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((item) => item.name));
+      for (const [name, type] of Object.entries(additions)) {
+        if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+      }
+    }
+  });
   return db;
 }
 
@@ -111,15 +134,19 @@ export function summary(doc) {
   return {
     id: doc.id, title: doc.title, recipient: doc.recipient, phone: doc.phone,
     created: doc.created, expires: doc.expires, signed: doc.signed,
-    status: statusOf(doc), sha256: doc.sha256
+    status: statusOf(doc), sha256: doc.sha256, delivery: doc.delivery_state,
+    deliveryChannel: doc.delivery_channel
   };
 }
 
 export function createDocument(db, config, actor, input) {
   const id = input.id;
-  const title = typeof input.title === 'string' ? input.title.trim() : '';
-  const recipient = typeof input.recipient === 'string' ? input.recipient.trim() : '';
   const phone = phoneNumber(input.phone);
+  const filename = typeof input.filename === 'string'
+    ? input.filename.split(/[\\/]/).at(-1).replace(/\.pdf$/i, '').trim().slice(0, 120).toWellFormed() : '';
+  const typedTitle = typeof input.title === 'string' ? input.title.trim() : '';
+  const title = typedTitle || filename;
+  const recipient = (typeof input.recipient === 'string' ? input.recipient.trim() : '') || phone;
   if (typeof id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(id) ||
       !title || title.length > 120 || !recipient || recipient.length > 120 ||
       !(title + recipient).isWellFormed() || /[\x00-\x1f\x7f]/.test(title + recipient) ||

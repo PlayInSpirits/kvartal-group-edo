@@ -47,6 +47,16 @@ final class EdoIcon extends View {
                 canvas.drawCircle(12, 7.5f, 3.5f, paint);
                 canvas.drawArc(5, 12.5f, 19, 24, 181, 178, false, paint);
                 break;
+            case "signing":
+                canvas.drawRoundRect(3, 3, 16, 21, 2.4f, 2.4f, paint);
+                canvas.drawLine(6.5f, 8, 12.5f, 8, paint);
+                canvas.drawLine(6.5f, 12, 11, 12, paint);
+                canvas.drawLine(14, 16.5f, 20.5f, 10, paint);
+                canvas.drawLine(20.5f, 10, 22, 11.5f, paint);
+                canvas.drawLine(22, 11.5f, 15.5f, 18, paint);
+                canvas.drawLine(15.5f, 18, 13, 19, paint);
+                canvas.drawLine(13, 19, 14, 16.5f, paint);
+                break;
             default:
                 canvas.drawRoundRect(5, 3, 19, 21, 2.5f, 2.5f, paint);
                 canvas.drawLine(8.5f, 8.5f, 15.5f, 8.5f, paint);

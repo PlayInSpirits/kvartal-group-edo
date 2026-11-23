@@ -27,6 +27,8 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,13 +47,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int BG = 0xfff8f5f6;
+    private static final int BG = 0xfff6f5fc;
     private static final int SURFACE = Color.WHITE;
-    private static final int INK = 0xff291d22;
-    private static final int MUTED = 0xff6b555e;
-    private static final int ACCENT = 0xffa52137;
-    private static final int LIGHT_ACCENT = 0xfffbeef0;
-    private static final int BORDER = 0xffecdee2;
+    private static final int INK = 0xff20183a;
+    private static final int MUTED = 0xff625977;
+    private static final int ACCENT = 0xff5c37de;
+    private static final int LIGHT_ACCENT = 0xffeee9ff;
+    private static final int BORDER = 0xffe8e3f4;
     private static final int RED = 0xffa02837;
     private static final int PICK_PDF = 10;
     private static final int SAVE_FILE = 11;
@@ -71,13 +73,13 @@ public final class MainActivity extends Activity {
     private String query = "", filter = "all", nextClient;
     private JSONObject counts, clientFilter, team;
     private JSONObject selected;
-    private String shareMessage, shareDocument;
-    private long shareExpires;
     private byte[] previewPdf;
     private Uri draftPdf;
+    private String draftFileName;
     private EditText draftTitle, draftRecipient, draftPhone;
     private TextView draftFilename;
     private CheckBox draftIdentity;
+    private DeliveryControls draftDelivery;
     private boolean busy;
 
     @Override public void onCreate(Bundle state) {
@@ -170,17 +172,22 @@ public final class MainActivity extends Activity {
 
     private void showAuth(boolean registered) {
         layout("login", false);
+        LinearLayout welcome = gradientCard();
+        append(page, welcome, 3);
+        gradientHeading(welcome, registered ? "Вход" : "Присоединиться к команде", registered ? "profile" : "team", 29);
+        append(welcome, text("Номер SIM · " + accountPhone, 14, 0xfff0eaff, false), 8);
         LinearLayout box = card(SURFACE, BORDER, 17);
-        append(page, box, 0);
-        append(box, text(registered ? "Вход" : "Вход по приглашению", 26, INK, true), 0);
-        append(box, text("Номер SIM · " + accountPhone, 14, MUTED, false), 10);
-        int passwordType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
-        EditText password = field(box, "Пароль", registered ? "Введите пароль" : "От 8 символов", passwordType, 128);
-        EditText repeated = registered ? null : field(box, "Подтвердите пароль", "Повторите пароль", passwordType, 128);
-        EditText email = registered ? null : field(box, "Электронная почта", "name@example.ru",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 254);
+        append(page, box, 13);
         EditText code = registered ? null : field(box, "Код администратора", "Код из приглашения",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 32);
+        EditText name = registered ? null : field(box, "ФИО", "Фамилия, имя, отчество",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 120);
+        EditText email = registered ? null : field(box, "Электронная почта", "name@example.ru",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 254);
+        int passwordType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        EditText password = field(box, registered ? "Пароль" : "Придумайте пароль",
+                registered ? "Введите пароль" : "От 8 символов", passwordType, 128);
+        EditText repeated = registered ? null : field(box, "Подтвердите пароль", "Повторите пароль", passwordType, 128);
         CheckBox showPassword = new CheckBox(this);
         showPassword.setText("Показать пароль");
         showPassword.setOnCheckedChangeListener((view, checked) -> {
@@ -196,15 +203,17 @@ public final class MainActivity extends Activity {
             String confirmation = registered ? "" : repeated.getText().toString();
             String address = registered ? "" : email.getText().toString().trim();
             String invite = registered ? "" : code.getText().toString().trim();
+            String fullName = registered ? "" : name.getText().toString().trim();
             boolean persist = remember.isChecked();
-            if (secret.length() < 8 || (!registered && (!secret.equals(confirmation) || address.isEmpty() || invite.isEmpty()))) {
+            if (secret.length() < 8 || (!registered && (!secret.equals(confirmation) || address.isEmpty() || invite.isEmpty() || fullName.isEmpty()))) {
                 notifyUser("Проверьте пароль и заполненные поля.");
                 return;
             }
             hideKeyboard();
             run(() -> {
                 JSONObject request = new JSONObject().put("phone", accountPhone).put("password", secret).put("remember", persist);
-                if (!registered) request.put("confirmation", confirmation).put("email", address).put("code", invite);
+                if (!registered) request.put("confirmation", confirmation).put("email", address)
+                        .put("code", invite).put("fullName", fullName);
                 JSONObject session = new Api(null).json(registered ? "/api/auth/login" : "/api/auth/register", request);
                 credentials.clear();
                 if (persist) {
@@ -251,7 +260,7 @@ public final class MainActivity extends Activity {
         documents.clear();
         clients.clear();
         selected = clientFilter = counts = team = null;
-        shareMessage = shareDocument = next = nextClient = null;
+        next = nextClient = null;
         previewPdf = null;
         query = "";
         filter = "all";
@@ -275,7 +284,7 @@ public final class MainActivity extends Activity {
     }
 
     private void clickable(View view, int color, int radius, int border) {
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x23971d37), shape(color, radius, border), null));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x235b35dc), shape(color, radius, border), null));
     }
 
     private LinearLayout vertical() {
@@ -314,6 +323,27 @@ public final class MainActivity extends Activity {
         return card;
     }
 
+    private LinearLayout gradientCard() {
+        LinearLayout panel = card(ACCENT, 0, 18);
+        GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff2349cc, 0xff6237dd, 0xffa126bc});
+        gradient.setCornerRadius(dp(24));
+        panel.setBackground(gradient);
+        return panel;
+    }
+
+    private void gradientHeading(LinearLayout panel, String title, String icon, int size) {
+        LinearLayout heading = row();
+        heading.addView(text(title, size, Color.WHITE, true), new LinearLayout.LayoutParams(0, -2, 1));
+        EdoIcon image = new EdoIcon(this, icon, Color.WHITE);
+        image.setBackground(shape(0x2cffffff, 18, 0));
+        image.setPadding(dp(11), dp(11), dp(11), dp(11));
+        LinearLayout.LayoutParams iconWidth = new LinearLayout.LayoutParams(dp(50), dp(50));
+        iconWidth.leftMargin = dp(9);
+        heading.addView(image, iconWidth);
+        append(panel, heading, 0);
+    }
+
     private Button button(String title, boolean primary, Runnable action) {
         Button button = new Button(this);
         button.setText(title);
@@ -325,7 +355,7 @@ public final class MainActivity extends Activity {
         button.setMinimumHeight(dp(49));
         button.setPadding(dp(10), dp(10), dp(10), dp(10));
         button.setStateListAnimator(null);
-        clickable(button, primary ? ACCENT : LIGHT_ACCENT, 13, 0);
+        clickable(button, primary ? ACCENT : LIGHT_ACCENT, 17, 0);
         button.setOnClickListener(view -> {
             if (!busy) action.run();
         });
@@ -414,12 +444,13 @@ public final class MainActivity extends Activity {
         field.setInputType(type);
         if ((type & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
             field.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+            field.setImeOptions(field.getImeOptions() | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         }
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
         field.setTextSize(15);
         field.setTextColor(INK);
         field.setHintTextColor(MUTED);
-        field.setBackground(shape(0xfffbf8f9, 11, BORDER));
+        field.setBackground(shape(0xfffaf9ff, 14, BORDER));
         field.setPadding(dp(12), dp(12), dp(12), dp(12));
         field.setMinHeight(dp(48));
         append(box, field, 6);
@@ -429,17 +460,13 @@ public final class MainActivity extends Activity {
     private void showDashboard() {
         layout("dashboard", true);
         if (clientFilter != null) append(page, button("← Клиенты", false, () -> loadClients(null)), 0);
-        LinearLayout intro = card(0xff681728, 0, 17);
-        GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff591527, 0xff971e37});
-        gradient.setCornerRadius(dp(22));
-        intro.setBackground(gradient);
+        LinearLayout intro = gradientCard();
         append(page, intro, clientFilter == null ? 1 : 12);
-        append(intro, text(clientFilter == null ? "Документы" : clientFilter.optString("recipient"), 28, Color.WHITE, true), 0);
+        gradientHeading(intro, clientFilter == null ? "Документы" : clientFilter.optString("recipient"), "signing", 29);
         String description = clientFilter == null
                 ? ("demo".equals(mode) ? "Тестовый контур в локальной сети" : "Отправка и контроль подписей")
                 : clientFilter.optString("phone");
-        append(intro, text(description, 13, 0xfffee0e8, false), 8);
+        append(intro, text(description, 13, 0xfff0eaff, false), 8);
         Button create = button("＋  Новый документ", false, this::showNew);
         create.setTextColor(ACCENT);
         clickable(create, Color.WHITE, 13, 0);
@@ -677,15 +704,49 @@ public final class MainActivity extends Activity {
         append(invite, text("Приглашения", 19, INK, true), 0);
         if (team != null) append(invite, text("Действующих кодов · " + team.optInt("activeInvitations"), 14, MUTED, false), 8);
         append(invite, button("Создать код для сотрудника", true, this::createStaffCode), 14);
+        append(invite, button("Действующие коды", false, this::loadInvitationCodes), 8);
         append(page, button("Обновить команду", false, this::loadTeam), 10);
         JSONArray members = team == null ? null : team.optJSONArray("members");
         for (int i = 0; members != null && i < members.length(); i++) {
             JSONObject member = members.optJSONObject(i);
             LinearLayout item = card(SURFACE, BORDER, 15);
             append(item, text(roleLabel(member.optString("role")), 13, ACCENT, true), 0);
+            if (!member.isNull("fullName")) append(item, text(member.optString("fullName"), 17, INK, true), 7);
             append(item, text(member.optString("phone"), 17, INK, true), 7);
             if (!member.isNull("email")) append(item, text(member.optString("email"), 14, MUTED, false), 6);
             append(page, item, 10);
+        }
+    }
+
+    private void loadInvitationCodes() {
+        run(() -> api.json("/api/staff/invitations", null), result -> showInvitationCodes(result.optJSONArray("codes")));
+    }
+
+    private void showInvitationCodes(JSONArray invitations) {
+        layout("codes", false);
+        append(page, button("← Команда", false, this::loadTeam), 0);
+        append(page, text("Действующие коды", 27, INK, true), 16);
+        if (invitations == null || invitations.length() == 0) {
+            emptyState("team", "Активных кодов нет", "Новый код можно создать во вкладке «Команда».");
+            return;
+        }
+        for (int index = 0; index < invitations.length(); index++) {
+            JSONObject invite = invitations.optJSONObject(index);
+            String code = invite.isNull("code") ? "" : invite.optString("code");
+            LinearLayout item = card(SURFACE, BORDER, 15);
+            append(item, text(code.isEmpty() ? "Код создан прежней версией" : code, 16, INK, true), 0);
+            append(item, text("Действует до " + date(invite.optLong("expires")), 13, MUTED, false), 9);
+            LinearLayout actions = row();
+            if (!code.isEmpty()) addSideAction(actions, "Копировать", () -> copySensitive("Код сотрудника", code));
+            addSideAction(actions, "Удалить", () -> new AlertDialog.Builder(this)
+                    .setTitle("Удалить код?")
+                    .setMessage("Сотрудник больше не сможет использовать это приглашение.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Удалить", (dialog, which) -> run(() -> api.json(
+                            "/api/staff/invitations/" + invite.optString("id") + "/revoke", new JSONObject()),
+                            result -> loadInvitationCodes())).show());
+            append(item, actions, 11);
+            append(page, item, 12);
         }
     }
 
@@ -717,24 +778,13 @@ public final class MainActivity extends Activity {
     private void showNew() {
         layout("new", false);
         draftPdf = null;
+        draftFileName = null;
         draftId = null;
         append(page, button("← К документам", false, this::returnToDocuments), 0);
         LinearLayout form = card(SURFACE, BORDER, 17);
         append(page, form, 14);
         append(form, text("Новый документ", 27, INK, true), 0);
-        append(form, text("Отправьте ссылку и код клиенту через мессенджер.", 14, MUTED, false), 8);
-        draftTitle = field(form, "Название документа", "Например, акт приёма-передачи",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 120);
-        draftRecipient = field(form, "ФИО клиента", "Фамилия, имя, отчество",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 120);
         draftPhone = field(form, "Телефон клиента", "+7 900 000-00-00", InputType.TYPE_CLASS_PHONE, 25);
-        if (clientFilter != null) {
-            draftRecipient.setText(clientFilter.optString("recipient"));
-            draftPhone.setText(clientFilter.optString("phone"));
-        }
-        draftIdentity = new CheckBox(this);
-        draftIdentity.setText("Я установил личность клиента и проверил, что этот номер принадлежит ему.");
-        append(form, draftIdentity, 12);
         append(form, button("Выбрать PDF", false, () -> {
             hideKeyboard();
             Intent request = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf");
@@ -743,16 +793,61 @@ public final class MainActivity extends Activity {
         }), 17);
         draftFilename = text("PDF до 10 МиБ", 13, MUTED, false);
         append(form, draftFilename, 7);
-        append(form, button("Отправить на подпись", true, () -> submitDocument(true)), 17);
-        append(form, button("Сохранить черновик", false, () -> submitDocument(false)), 8);
+        draftTitle = field(form, "Название · необязательно", "По умолчанию имя файла",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 120);
+        draftRecipient = field(form, "ФИО клиента · необязательно", "Фамилия, имя, отчество",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 120);
+        if (clientFilter != null) {
+            String phone = clientFilter.optString("phone");
+            String name = clientFilter.optString("recipient");
+            if (!phone.equals(name)) draftRecipient.setText(name);
+            draftPhone.setText(phone);
+        }
+        draftIdentity = new CheckBox(this);
+        draftIdentity.setText("Я установил личность клиента и проверил его номер.");
+        append(form, draftIdentity, 12);
+        LinearLayout delivery = card(SURFACE, BORDER, 17);
+        append(page, delivery, 11);
+        draftDelivery = new DeliveryControls(delivery, "telegram");
+        append(delivery, button("Отправить на подпись", true, () -> submitDocument(true)), 15);
+        append(delivery, button("Сохранить черновик", false, () -> submitDocument(false)), 8);
+    }
+
+    private final class DeliveryControls {
+        final RadioButton telegram;
+        final CheckBox includeTitle;
+
+        DeliveryControls(LinearLayout parent, String selected) {
+            append(parent, text("Мессенджер получателя", 17, INK, true), 0);
+            RadioGroup choices = new RadioGroup(MainActivity.this);
+            choices.setOrientation(LinearLayout.HORIZONTAL);
+            telegram = new RadioButton(MainActivity.this);
+            telegram.setId(View.generateViewId());
+            telegram.setText("Telegram");
+            RadioButton max = new RadioButton(MainActivity.this);
+            max.setId(View.generateViewId());
+            max.setText("MAX");
+            choices.addView(telegram, new RadioGroup.LayoutParams(0, dp(48), 1));
+            choices.addView(max, new RadioGroup.LayoutParams(0, dp(48), 1));
+            choices.check("max".equals(selected) ? max.getId() : telegram.getId());
+            append(parent, choices, 7);
+            includeTitle = new CheckBox(MainActivity.this);
+            includeTitle.setText("Добавить название документа в сообщение");
+            includeTitle.setChecked(true);
+            append(parent, includeTitle, 2);
+        }
+
+        String channel() {
+            return telegram.isChecked() ? "telegram" : "max";
+        }
     }
 
     private void submitDocument(boolean send) {
         String title = draftTitle.getText().toString().trim();
         String recipient = draftRecipient.getText().toString().trim();
         String phone = draftPhone.getText().toString().trim();
-        if (title.isEmpty() || recipient.isEmpty() || !phone.replaceAll("[ ()-]", "").matches("(?:\\+?7|8)\\d{10}")) {
-            notifyUser("Заполните название, ФИО и телефон в формате +7.");
+        if (!phone.replaceAll("[ ()-]", "").matches("(?:\\+?7|8)\\d{10}")) {
+            notifyUser("Введите телефон клиента в формате +7.");
             return;
         }
         if (draftPdf == null) {
@@ -767,18 +862,21 @@ public final class MainActivity extends Activity {
         if (draftId == null) draftId = UUID.randomUUID().toString();
         String id = draftId;
         Uri source = draftPdf;
+        String filename = draftFileName;
+        String channel = draftDelivery.channel();
+        boolean includeTitle = draftDelivery.includeTitle.isChecked();
         run(() -> {
             InputStream input = getContentResolver().openInputStream(source);
             if (input == null) throw new Api.ApiException("Не удалось прочитать выбранный PDF.");
             byte[] bytes = Api.read(input, Api.MAX_PDF);
             JSONObject payload = new JSONObject()
-                    .put("id", id).put("title", title).put("recipient", recipient).put("phone", phone)
+                    .put("id", id).put("title", title).put("filename", filename).put("recipient", recipient).put("phone", phone)
                     .put("identityConfirmed", true)
                     .put("pdf", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP));
             return api.json("/api/documents", payload);
         }, doc -> {
             openDetails(doc);
-            if (send) sendInvitation();
+            if (send) sendInvitation(channel, includeTitle);
         });
     }
 
@@ -789,9 +887,6 @@ public final class MainActivity extends Activity {
     }
 
     private void openDetails(JSONObject doc) {
-        if (!doc.optString("id").equals(shareDocument) || doc.optLong("expires") != shareExpires) {
-            shareDocument = shareMessage = null;
-        }
         selected = doc;
         showDetails();
     }
@@ -829,15 +924,18 @@ public final class MainActivity extends Activity {
             LinearLayout signing = card(SURFACE, BORDER, 15);
             append(page, signing, 12);
             append(signing, text("Подписание", 18, INK, true), 0);
-            if (canShare()) append(signing, button("Поделиться ссылкой и кодом", true, this::offerShare), 12);
-            String title = "draft".equals(status) ? "Подготовить ссылку и код" : "Выпустить новую ссылку";
-            append(signing, button(title, !canShare(), () -> {
-                if ("pending".equals(status)) new AlertDialog.Builder(this).setTitle("Заменить ссылку?")
-                        .setMessage("Предыдущая ссылка и код перестанут действовать.")
-                        .setNegativeButton("Отмена", null)
-                        .setPositiveButton("Заменить", (dialog, which) -> sendInvitation()).show();
-                else sendInvitation();
-            }), 9);
+            String channel = doc.optString("deliveryChannel");
+            String delivery = doc.optString("delivery");
+            if ("accepted".equals(delivery)) append(signing, text("Запрос принят провайдером · " + channelLabel(channel), 13, MUTED, false), 8);
+            if ("preview".equals(delivery)) append(signing, text("Тестовое сообщение · без доставки", 13, MUTED, false), 8);
+            if ("failed".equals(delivery)) append(signing, text("Приём провайдером не подтверждён", 13, RED, false), 8);
+            append(signing, button("draft".equals(status) ? "Отправить на подпись" : "Отправить новый код",
+                    true, () -> chooseDelivery(doc)), 10);
+            if ("demo".equals(mode) && "pending".equals(status)) {
+                append(signing, button("Открыть тестовое подписание", false, () -> run(
+                        () -> api.json(path() + "/test-link", null),
+                        result -> openTestLink(result.optString("link")))), 8);
+            }
             if (!"draft".equals(status)) {
                 append(signing, button("Отозвать ссылку", false, () -> new AlertDialog.Builder(this)
                         .setTitle("Отозвать ссылку?")
@@ -887,44 +985,44 @@ public final class MainActivity extends Activity {
         showDetails();
     }
 
-    private void sendInvitation() {
+    private void chooseDelivery(JSONObject doc) {
+        LinearLayout options = vertical();
+        options.setPadding(dp(24), dp(16), dp(24), 0);
+        DeliveryControls controls = new DeliveryControls(options, doc.optString("deliveryChannel"));
+        if ("pending".equals(doc.optString("status"))) {
+            append(options, text("После отправки предыдущий код перестанет действовать.", 13, MUTED, false), 10);
+        }
+        new AlertDialog.Builder(this).setTitle("Отправить код").setView(options)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Отправить", (dialog, which) ->
+                        sendInvitation(controls.channel(), controls.includeTitle.isChecked())).show();
+    }
+
+    private void sendInvitation(String channel, boolean includeTitle) {
         String target = path();
-        run(() -> api.json(target + "/invite", new JSONObject()), doc -> {
-            String link = doc.optString("link");
-            String code = doc.optString("code");
-            shareDocument = doc.optString("id");
-            shareExpires = doc.optLong("expires");
-            shareMessage = "Kvartal Group ЭДО\nДокумент на подпись: " + doc.optString("title")
-                    + "\nСсылка до " + date(shareExpires) + ": " + link + "\nКод подписи: " + code;
-            doc.remove("link");
-            doc.remove("code");
+        run(() -> api.json(target + "/send", new JSONObject().put("channel", channel).put("includeTitle", includeTitle)), doc -> {
+            JSONObject preview = doc.optJSONObject("preview");
+            doc.remove("preview");
             openDetails(doc);
-            offerShare();
+            if (preview == null) notifyUser("Провайдер принял сообщение для " + channelLabel(channel) + ".");
+            else new AlertDialog.Builder(this).setTitle("Предпросмотр сообщения · " + channelLabel(channel))
+                    .setMessage(preview.optString("text") + "\n\nКанал доставки ещё не подключён.")
+                    .setNegativeButton("Закрыть", null)
+                    .setPositiveButton("Открыть тестовое подписание", (dialog, which) -> openTestLink(preview.optString("link")))
+                    .show();
         });
     }
 
-    private boolean canShare() {
-        return selected != null && "pending".equals(selected.optString("status"))
-                && selected.optString("id").equals(shareDocument) && shareMessage != null
-                && shareExpires > System.currentTimeMillis();
+    private void openTestLink(String link) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+        } catch (android.content.ActivityNotFoundException error) {
+            notifyUser("На устройстве нет браузера для открытия ссылки.");
+        }
     }
 
-    private void offerShare() {
-        if (!canShare()) {
-            showDetails();
-            notifyUser("Ссылка истекла. Выпустите новую.");
-            return;
-        }
-        String message = shareMessage;
-        String client = selected.optString("recipient") + " · " + selected.optString("phone");
-        new AlertDialog.Builder(this).setTitle("Отправить клиенту")
-                .setMessage(client + "\nСсылка и код действуют до " + date(shareExpires) + ".")
-                .setNeutralButton("Копировать", (dialog, which) -> copySensitive("Сообщение для клиента", message))
-                .setNegativeButton("Закрыть", null)
-                .setPositiveButton("Выбрать чат", (dialog, which) -> {
-                    Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message);
-                    startActivity(Intent.createChooser(share, "Выберите мессенджер и чат клиента"));
-                }).show();
+    private String channelLabel(String channel) {
+        return "max".equals(channel) ? "MAX" : "Telegram";
     }
 
     private void copySensitive(String label, String value) {
@@ -959,15 +1057,13 @@ public final class MainActivity extends Activity {
         Uri uri = data.getData();
         if (request == PICK_PDF && "new".equals(screen)) {
             draftPdf = uri;
-            String filename = "PDF выбран";
+            String filename = "Документ.pdf";
             try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
                 if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) filename = cursor.getString(0);
             } catch (RuntimeException ignored) {
                 // The storage provider may omit the display name.
             }
-            if (draftTitle.getText().length() == 0) {
-                draftTitle.setText(filename.replaceFirst("(?i)\\.pdf$", ""));
-            }
+            draftFileName = filename;
             draftFilename.setText(filename);
         }
         if (request == SAVE_FILE && exportPath != null) {
@@ -1053,6 +1149,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if (busy) return;
         if ("pdf".equals(screen)) closePdf();
+        else if ("codes".equals(screen)) loadTeam();
         else if ("new".equals(screen) || "details".equals(screen)) returnToDocuments();
         else if ("dashboard".equals(screen) && clientFilter != null) loadClients(null);
         else if (api != null && !"dashboard".equals(screen)) openDocuments();

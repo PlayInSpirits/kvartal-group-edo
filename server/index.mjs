@@ -1,10 +1,11 @@
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createDocument, equal, hour, loadConfig, mac, maxPdfBytes, openStore, randomToken,
   RequestError, sha256, statusOf, summary, transaction } from './store.mjs';
 import { staffService } from './staff.mjs';
+import { deliver, deliveryTarget } from './delivery.mjs';
 
 const config = loadConfig(process.env);
 const db = openStore(config.dataDir);
@@ -18,7 +19,7 @@ const assets = {
   '/brand.jpg': ['image/jpeg', await readFile(new URL('../android/res/drawable-nodpi/brand.jpg', import.meta.url))]
 };
 const signPage = await publicFile('sign.html');
-const metadata = 'id, owner, title, recipient, phone, sha256, agreement, created, token, challenge, invited, invited_by, expires, attempts, cancelled, signed';
+const metadata = 'id, owner, title, recipient, phone, sha256, agreement, created, token, challenge, invited, invited_by, expires, attempts, cancelled, signed, code_length, delivery_id, delivery_at, delivery_state, delivery_channel';
 const documentStatus = `CASE
   WHEN signed IS NOT NULL THEN 'signed'
   WHEN cancelled IS NOT NULL THEN 'cancelled'
@@ -85,31 +86,82 @@ function pdf(res, doc, download = false) {
   });
 }
 
+function newCode() {
+  return String(randomInt(100_000_000)).padStart(8, '0');
+}
+
 function issueInvitation(id, actor) {
   return transaction(db, () => {
     const doc = findById(id, actor);
     if (doc.signed || doc.cancelled) throw new RequestError(409, 'Документ уже подписан или отозван.');
     const now = Date.now();
-    if (doc.invited && now - doc.invited < 15_000) {
+    if (Math.max(doc.invited || 0, doc.delivery_at || 0) > now - 15_000) {
       throw new RequestError(429, 'Подождите 15 секунд перед выпуском новой ссылки.');
     }
     const token = randomToken();
-    const code = String(randomInt(1_000_000)).padStart(6, '0');
+    const code = newCode();
     const expires = now + hour;
-    db.prepare('UPDATE documents SET token = ?, challenge = ?, invited = ?, invited_by = ?, expires = ?, attempts = 0 WHERE id = ?')
+    db.prepare(`UPDATE documents SET token = ?, challenge = ?, invited = ?, invited_by = ?, expires = ?,
+      attempts = 0, code_length = 8, delivery_id = NULL, delivery_state = NULL, delivery_channel = NULL WHERE id = ?`)
       .run(token, mac(config.secret, `otp:${token}:${code}`), now, actor.phone, expires, id);
     return { ...summary(findById(id, actor)), code, link: `${config.base}/s/${token}` };
   });
 }
 
+async function sendInvitation(id, actor, input) {
+  const job = transaction(db, () => {
+    const doc = findById(id, actor);
+    if (doc.signed || doc.cancelled) throw new RequestError(409, 'Документ уже подписан или отозван.');
+    const now = Date.now();
+    if (Math.max(doc.invited || 0, doc.delivery_at || 0) > now - 15_000) {
+      throw new RequestError(429, 'Подождите 15 секунд перед новой отправкой.');
+    }
+    const target = deliveryTarget(config, input.channel, doc.phone);
+    const deliveryId = randomUUID();
+    const token = randomToken();
+    const code = newCode();
+    const link = `${config.base}/s/${token}`;
+    const text = [
+      input.includeTitle === true ? doc.title : '',
+      `Код подписи: ${code}`,
+      config.demo ? '' : `Подписать документ: ${link}`
+    ].filter(Boolean).join('\n');
+    db.prepare("UPDATE documents SET delivery_id = ?, delivery_at = ?, delivery_state = 'sending', delivery_channel = ? WHERE id = ?")
+      .run(deliveryId, now, target.channel, id);
+    return { doc, target, deliveryId, token, code, link, text, now };
+  });
+  try {
+    await deliver(config, job.target, job.deliveryId, job.doc.phone, job.text);
+  } catch (error) {
+    db.prepare("UPDATE documents SET delivery_state = 'failed' WHERE id = ? AND delivery_id = ?")
+      .run(id, job.deliveryId);
+    throw error;
+  }
+  return transaction(db, () => {
+    const updated = db.prepare(`UPDATE documents SET token = ?, challenge = ?, invited = ?, invited_by = ?,
+      expires = ?, attempts = 0, code_length = 8, delivery_state = ?
+      WHERE id = ? AND delivery_id = ? AND signed IS NULL AND cancelled IS NULL`).run(
+      job.token, mac(config.secret, `otp:${job.token}:${job.code}`), job.now, actor.phone,
+      job.now + hour, job.target.preview ? 'preview' : 'accepted', id, job.deliveryId
+    );
+    if (!updated.changes) throw new RequestError(409, 'Документ изменился. Обновите карточку.');
+    return { ...summary(findById(id, actor)),
+      ...(job.target.preview && { preview: { text: job.text, link: job.link } }) };
+  });
+}
+
 function sign(token, input) {
-  if (input.consent !== true || typeof input.code !== 'string' || !/^\d{6}$/.test(input.code)) {
-    throw new RequestError(400, 'Примите соглашение и введите шестизначный код.');
+  if (input.consent !== true || typeof input.code !== 'string' || !/^(?:\d{6}|\d{8})$/.test(input.code)) {
+    throw new RequestError(400, 'Примите соглашение и введите код из сообщения.');
   }
   const result = transaction(db, () => {
     const now = Date.now();
     const doc = publicDocument(token);
     if (statusOf(doc, now) !== 'pending') throw new RequestError(409, 'Ссылка уже использована или недействительна.');
+    if (doc.delivery_state === 'sending' && doc.delivery_at > now - 15_000) {
+      throw new RequestError(409, 'Идёт отправка сообщения. Повторите через несколько секунд.');
+    }
+    if (input.code.length !== doc.code_length) throw new RequestError(400, 'Проверьте количество цифр в коде.');
     const digest = mac(config.secret, `otp:${token}:${input.code}`);
     if (!equal(digest, doc.challenge)) {
       db.prepare('UPDATE documents SET attempts = attempts + 1 WHERE id = ?').run(doc.id);
@@ -122,7 +174,8 @@ function sign(token, input) {
       identityDeclaration: { employeePhone: doc.owner, declaredAt: new Date(doc.created).toISOString() },
       preparedBy: doc.invited_by, agreement: doc.agreement,
       agreementSha256: sha256(doc.agreement), consent: true,
-      codeIssuedAt: new Date(doc.invited).toISOString(), signedAt: new Date(now).toISOString()
+      codeIssuedAt: new Date(doc.invited).toISOString(), signedAt: new Date(now).toISOString(),
+      ...(doc.delivery_channel && { deliveryChannel: doc.delivery_channel, deliveryStatus: doc.delivery_state })
     };
     const evidence = JSON.stringify({
       record, serverHmacSha256: mac(config.secret, `evidence:${JSON.stringify(record)}`)
@@ -145,9 +198,12 @@ async function staffRoute(req, res, url) {
   if (pathname === '/api/session' && req.method === 'GET') return json(res, { phone: actor.phone, role: actor.role });
   if (pathname === '/api/session/logout' && req.method === 'POST') return json(res, staff.logout(actor));
   if (pathname === '/api/staff/invite' && req.method === 'POST') return json(res, staff.invite(actor), 201);
+  if (pathname === '/api/staff/invitations' && req.method === 'GET') return json(res, staff.invitations(actor));
+  const revoke = pathname.match(/^\/api\/staff\/invitations\/([a-f0-9]{64})\/revoke$/);
+  if (revoke && req.method === 'POST') return json(res, staff.revokeInvitation(actor, revoke[1]));
   if (pathname === '/api/staff' && req.method === 'GET') {
     if (actor.role !== 'admin') throw new RequestError(403, 'Список команды доступен администратору.');
-    const members = db.prepare(`SELECT phone, email, role, created FROM staff
+    const members = db.prepare(`SELECT phone, email, role, created, full_name AS fullName FROM staff
       ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, created DESC`).all();
     const activeInvitations = db.prepare('SELECT COUNT(*) AS count FROM invitations WHERE used IS NULL AND expires > ?')
       .get(Date.now()).count;
@@ -222,10 +278,11 @@ async function staffRoute(req, res, url) {
   if (pathname === '/api/documents' && req.method === 'POST') {
     return json(res, createDocument(db, config, actor, await body(req, Math.ceil(maxPdfBytes / 3) * 4 + 8192)), 201);
   }
-  const match = pathname.match(/^\/api\/documents\/([a-f\d-]{36})(?:\/(invite|cancel|pdf|evidence))?$/);
+  const match = pathname.match(/^\/api\/documents\/([a-f\d-]{36})(?:\/(invite|send|cancel|pdf|evidence|test-link))?$/);
   if (!match) throw new RequestError(404, 'Запрос не найден.');
   const [, id, action] = match;
   if (action === 'invite' && req.method === 'POST') return json(res, issueInvitation(id, actor));
+  if (action === 'send' && req.method === 'POST') return json(res, await sendInvitation(id, actor, await body(req)));
   if (action === 'cancel' && req.method === 'POST') {
     const updated = transaction(db, () => {
       const doc = findById(id, actor);
@@ -237,6 +294,9 @@ async function staffRoute(req, res, url) {
   }
   if (req.method === 'GET') {
     const doc = findById(id, actor);
+    if (action === 'test-link' && config.demo && statusOf(doc) === 'pending') {
+      return json(res, { link: `${config.base}/s/${doc.token}` });
+    }
     if (action === 'pdf') return pdf(res, doc, true);
     if (action === 'evidence' && doc.signed) {
       const { evidence } = db.prepare('SELECT evidence FROM documents WHERE id = ?').get(id);
@@ -268,7 +328,7 @@ async function route(req, res) {
     const status = statusOf(doc);
     if (action === 'pdf' && status === 'pending') return pdf(res, doc);
     if (action === 'info') {
-      return json(res, { demo: config.demo, title: doc.title, status, agreement: doc.agreement,
+      return json(res, { demo: config.demo, title: doc.title, status, agreement: doc.agreement, codeLength: doc.code_length,
         expires: doc.expires, signed: doc.signed });
     }
   }

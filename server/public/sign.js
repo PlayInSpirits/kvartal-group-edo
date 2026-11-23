@@ -69,7 +69,10 @@ async function load() {
     byId('title').textContent = doc.title;
     if (doc.signed) return signed(doc.signed);
     if (doc.status !== 'pending') throw new Error('Ссылка недействительна. Попросите сотрудника прислать новую.');
-    byId('description').textContent = 'Откройте PDF, прочитайте соглашение и введите код из сообщения сотрудника.';
+    const digits = doc.codeLength === 6 ? 6 : 8;
+    code.maxLength = digits;
+    code.pattern = '[0-9]{' + digits + '}';
+    byId('description').textContent = 'Откройте PDF, прочитайте соглашение и введите ' + digits + ' цифр из сообщения.';
     pdf.href = endpoint + '/pdf';
     pdf.hidden = false;
     byId('agreement').textContent = doc.agreement;

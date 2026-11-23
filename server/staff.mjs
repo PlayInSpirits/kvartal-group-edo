@@ -1,4 +1,4 @@
-import { scrypt, randomBytes } from 'node:crypto';
+import { scrypt, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { promisify } from 'node:util';
 import { equal, hour, mac, phoneNumber, randomToken, RequestError, sha256, transaction } from './store.mjs';
 
@@ -17,7 +17,7 @@ export async function staffService(db, config) {
   const admin = db.prepare("SELECT phone, password FROM staff WHERE role = 'admin'").get();
   if (admin && admin.phone !== config.admin) throw new Error('Номер администратора базы отличается от настройки.');
   if (!admin) {
-    db.prepare("INSERT INTO staff VALUES (?, NULL, ?, 'admin', ?)")
+    db.prepare("INSERT INTO staff (phone, email, password, role, created) VALUES (?, NULL, ?, 'admin', ?)")
       .run(config.admin, await passwordHash(config.password), Date.now());
   } else if (!await matches(config.password, admin.password)) {
     const hash = await passwordHash(config.password);
@@ -28,6 +28,28 @@ export async function staffService(db, config) {
   }
   const dummy = await passwordHash(randomToken());
   const counters = new Map();
+  const invitationKey = Buffer.from(mac(config.secret, 'staff-invitation-encryption-v1'), 'hex');
+
+  function seal(code, digest) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', invitationKey, nonce);
+    cipher.setAAD(Buffer.from(digest));
+    const encrypted = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
+    return Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString('base64url');
+  }
+
+  function unseal(value, digest) {
+    if (!value) return null;
+    const buffer = Buffer.from(value, 'base64url');
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', invitationKey, buffer.subarray(0, 12));
+      decipher.setAAD(Buffer.from(digest));
+      decipher.setAuthTag(buffer.subarray(12, 28));
+      return Buffer.concat([decipher.update(buffer.subarray(28)), decipher.final()]).toString('utf8');
+    } catch {
+      return null;
+    }
+  }
 
   function throttle(action, address, limit) {
     const minute = Math.floor(Date.now() / 60_000);
@@ -75,22 +97,27 @@ export async function staffService(db, config) {
     }
     const email = typeof input.email === 'string' ? input.email.trim() : '';
     const code = typeof input.code === 'string' ? input.code.trim() : '';
+    const fullName = typeof input.fullName === 'string' ? input.fullName.trim().replace(/\s+/g, ' ') : '';
     if (account) throw new RequestError(409, 'Этот номер уже зарегистрирован. Войдите с паролем.');
     if (input.password !== input.confirmation || email.length > 254 ||
         !/^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$/.test(email) || !/^[A-Za-z0-9_-]{22}$/.test(code)) {
       throw new RequestError(400, 'Проверьте почту, повтор пароля и код от администратора.');
     }
+    if (fullName.length < 3 || fullName.length > 120 || !/^\p{L}[\p{L} .’'-]+$/u.test(fullName)) {
+      throw new RequestError(400, 'Укажите ФИО сотрудника.');
+    }
     const digest = mac(config.secret, 'staff:' + code);
     const hash = await passwordHash(input.password);
     return transaction(db, () => {
       const now = Date.now();
-      const invite = db.prepare('UPDATE invitations SET used = ? WHERE digest = ? AND expires > ? AND used IS NULL')
+      const invite = db.prepare('UPDATE invitations SET used = ?, sealed_code = NULL WHERE digest = ? AND expires > ? AND used IS NULL')
         .run(now, digest, now);
       if (!invite.changes) throw new RequestError(403, 'Код недействителен, истёк или уже использован.');
       if (db.prepare('SELECT 1 FROM staff WHERE phone = ?').get(number)) {
         throw new RequestError(409, 'Номер уже зарегистрирован.');
       }
-      db.prepare("INSERT INTO staff VALUES (?, ?, ?, 'employee', ?)").run(number, email, hash, now);
+      db.prepare("INSERT INTO staff (phone, email, password, role, created, full_name) VALUES (?, ?, ?, 'employee', ?, ?)")
+        .run(number, email, hash, now, fullName);
       return startSession(number, 'employee', input.remember);
     });
   }
@@ -107,8 +134,12 @@ export async function staffService(db, config) {
     return { ...row, digest };
   }
 
-  function invite(user) {
+  function requireAdmin(user) {
     if (user.role !== 'admin') throw new RequestError(403, 'Коды создаёт администратор.');
+  }
+
+  function invite(user) {
+    requireAdmin(user);
     const code = randomToken(16);
     const now = Date.now();
     return transaction(db, () => {
@@ -116,10 +147,28 @@ export async function staffService(db, config) {
       const count = db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE used IS NULL').get().n;
       if (count >= 30) throw new RequestError(429, 'Слишком много действующих кодов.');
       const expires = now + 24 * hour;
-      db.prepare('INSERT INTO invitations (digest, created, expires) VALUES (?, ?, ?)')
-        .run(mac(config.secret, 'staff:' + code), now, expires);
+      const digest = mac(config.secret, 'staff:' + code);
+      db.prepare('INSERT INTO invitations (digest, created, expires, sealed_code) VALUES (?, ?, ?, ?)')
+        .run(digest, now, expires, seal(code, digest));
       return { code, expires };
     });
+  }
+
+  function invitations(user) {
+    requireAdmin(user);
+    const rows = db.prepare('SELECT digest, created, expires, sealed_code FROM invitations WHERE used IS NULL AND expires > ? ORDER BY created DESC')
+      .all(Date.now());
+    return { codes: rows.map((row) => ({
+      id: row.digest, created: row.created, expires: row.expires, code: unseal(row.sealed_code, row.digest)
+    })) };
+  }
+
+  function revokeInvitation(user, id) {
+    requireAdmin(user);
+    const removed = db.prepare('DELETE FROM invitations WHERE digest = ? AND used IS NULL AND expires > ?')
+      .run(id, Date.now());
+    if (!removed.changes) throw new RequestError(404, 'Действующий код не найден.');
+    return { ok: true };
   }
 
   function logout(user) {
@@ -127,5 +176,5 @@ export async function staffService(db, config) {
     return { ok: true };
   }
 
-  return { publicRequest, actor, invite, logout };
+  return { publicRequest, actor, invite, invitations, revokeInvitation, logout };
 }
