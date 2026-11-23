@@ -182,8 +182,6 @@ public final class MainActivity extends Activity {
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 32);
         EditText name = registered ? null : field(box, "ФИО", "Фамилия, имя, отчество",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 120);
-        EditText email = registered ? null : field(box, "Электронная почта", "name@example.ru",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 254);
         int passwordType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         EditText password = field(box, registered ? "Пароль" : "Придумайте пароль",
                 registered ? "Введите пароль" : "От 8 символов", passwordType, 128);
@@ -201,19 +199,17 @@ public final class MainActivity extends Activity {
         append(box, button(registered ? "Войти" : "Активировать доступ", true, () -> {
             String secret = password.getText().toString();
             String confirmation = registered ? "" : repeated.getText().toString();
-            String address = registered ? "" : email.getText().toString().trim();
             String invite = registered ? "" : code.getText().toString().trim();
             String fullName = registered ? "" : name.getText().toString().trim();
             boolean persist = remember.isChecked();
-            if (secret.length() < 8 || (!registered && (!secret.equals(confirmation) || address.isEmpty() || invite.isEmpty() || fullName.isEmpty()))) {
+            if (secret.length() < 8 || (!registered && (!secret.equals(confirmation) || invite.isEmpty() || fullName.isEmpty()))) {
                 notifyUser("Проверьте пароль и заполненные поля.");
                 return;
             }
             hideKeyboard();
             run(() -> {
                 JSONObject request = new JSONObject().put("phone", accountPhone).put("password", secret).put("remember", persist);
-                if (!registered) request.put("confirmation", confirmation).put("email", address)
-                        .put("code", invite).put("fullName", fullName);
+                if (!registered) request.put("confirmation", confirmation).put("code", invite).put("fullName", fullName);
                 JSONObject session = new Api(null).json(registered ? "/api/auth/login" : "/api/auth/register", request);
                 credentials.clear();
                 if (persist) {

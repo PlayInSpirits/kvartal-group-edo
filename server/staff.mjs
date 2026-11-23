@@ -95,13 +95,11 @@ export async function staffService(db, config) {
       if (!account || !valid) throw new RequestError(401, 'Неверный номер или пароль.');
       return startSession(number, account.role, input.remember);
     }
-    const email = typeof input.email === 'string' ? input.email.trim() : '';
     const code = typeof input.code === 'string' ? input.code.trim() : '';
     const fullName = typeof input.fullName === 'string' ? input.fullName.trim().replace(/\s+/g, ' ') : '';
     if (account) throw new RequestError(409, 'Этот номер уже зарегистрирован. Войдите с паролем.');
-    if (input.password !== input.confirmation || email.length > 254 ||
-        !/^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$/.test(email) || !/^[A-Za-z0-9_-]{22}$/.test(code)) {
-      throw new RequestError(400, 'Проверьте почту, повтор пароля и код от администратора.');
+    if (input.password !== input.confirmation || !/^[A-Za-z0-9_-]{22}$/.test(code)) {
+      throw new RequestError(400, 'Проверьте повтор пароля и код от администратора.');
     }
     if (fullName.length < 3 || fullName.length > 120 || !/^\p{L}[\p{L} .’'-]+$/u.test(fullName)) {
       throw new RequestError(400, 'Укажите ФИО сотрудника.');
@@ -116,8 +114,8 @@ export async function staffService(db, config) {
       if (db.prepare('SELECT 1 FROM staff WHERE phone = ?').get(number)) {
         throw new RequestError(409, 'Номер уже зарегистрирован.');
       }
-      db.prepare("INSERT INTO staff (phone, email, password, role, created, full_name) VALUES (?, ?, ?, 'employee', ?, ?)")
-        .run(number, email, hash, now, fullName);
+      db.prepare("INSERT INTO staff (phone, password, role, created, full_name) VALUES (?, ?, 'employee', ?, ?)")
+        .run(number, hash, now, fullName);
       return startSession(number, 'employee', input.remember);
     });
   }
