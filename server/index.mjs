@@ -8,6 +8,8 @@ import { staffService } from './staff.mjs';
 
 const config = loadConfig(process.env);
 const db = openStore(config.dataDir);
+const fold = (value) => value.toLocaleLowerCase('ru-RU');
+db.function('fold', { deterministic: true }, fold);
 const staff = await staffService(db, config);
 const publicFile = (name) => readFile(new URL(`./public/${name}`, import.meta.url));
 const assets = {
@@ -17,6 +19,13 @@ const assets = {
 };
 const signPage = await publicFile('sign.html');
 const metadata = 'id, owner, title, recipient, phone, sha256, agreement, created, token, challenge, invited, invited_by, expires, attempts, cancelled, signed';
+const documentStatus = `CASE
+  WHEN signed IS NOT NULL THEN 'signed'
+  WHEN cancelled IS NOT NULL THEN 'cancelled'
+  WHEN invited IS NULL THEN 'draft'
+  WHEN expires <= ? OR attempts >= 5 THEN 'expired'
+  ELSE 'pending'
+END`;
 
 function send(res, status, contentType, data, extra = {}) {
   res.writeHead(status, { 'Content-Type': contentType, ...extra });
@@ -136,22 +145,78 @@ async function staffRoute(req, res, url) {
   if (pathname === '/api/session' && req.method === 'GET') return json(res, { phone: actor.phone, role: actor.role });
   if (pathname === '/api/session/logout' && req.method === 'POST') return json(res, staff.logout(actor));
   if (pathname === '/api/staff/invite' && req.method === 'POST') return json(res, staff.invite(actor), 201);
+  if (pathname === '/api/staff' && req.method === 'GET') {
+    if (actor.role !== 'admin') throw new RequestError(403, 'Список команды доступен администратору.');
+    const members = db.prepare(`SELECT phone, email, role, created FROM staff
+      ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, created DESC`).all();
+    const activeInvitations = db.prepare('SELECT COUNT(*) AS count FROM invitations WHERE used IS NULL AND expires > ?')
+      .get(Date.now()).count;
+    return json(res, { members, activeInvitations });
+  }
+  if (pathname === '/api/clients' && req.method === 'GET') {
+    const scoped = actor.role === 'admin' ? '' : 'WHERE owner = ?';
+    const params = actor.role === 'admin' ? [] : [actor.phone];
+    const before = searchParams.get('before');
+    const cursor = before ? findById(before, actor) : null;
+    const conditions = ['recency = 1'];
+    if (cursor) {
+      conditions.push('(created, id) < (?, ?)');
+      params.push(cursor.created, cursor.id);
+    }
+    const result = db.prepare(`WITH contacts AS (
+      SELECT id, phone, recipient, created,
+        ROW_NUMBER() OVER (PARTITION BY phone ORDER BY created DESC, id DESC) AS recency,
+        COUNT(*) OVER (PARTITION BY phone) AS documents
+      FROM documents ${scoped}
+    ) SELECT id, phone, recipient, created, documents FROM contacts
+      WHERE ${conditions.join(' AND ')} ORDER BY created DESC, id DESC LIMIT 51`).all(...params);
+    return json(res, { clients: result.slice(0, 50), next: result.length > 50 ? result[49].id : null });
+  }
   if (pathname === '/api/documents' && req.method === 'GET') {
-    const params = [];
+    const params = [Date.now()];
     const conditions = [];
     if (actor.role !== 'admin') {
       conditions.push('owner = ?');
       params.push(actor.phone);
     }
+    const phone = searchParams.get('phone');
+    if (phone) {
+      if (!/^\+7\d{10}$/.test(phone)) throw new RequestError(400, 'Проверьте номер клиента.');
+      conditions.push('phone = ?');
+      params.push(phone);
+    }
+    const search = fold((searchParams.get('q') ?? '').trim().slice(0, 120));
+    if (search) {
+      const number = /^[+0-9 ()-]+$/.test(search) ? search.replace(/[^0-9]/g, '') : '';
+      conditions.push('(INSTR(fold(title), ?) > 0 OR INSTR(fold(recipient), ?) > 0 OR (? <> \'\' AND INSTR(phone, ?) > 0))');
+      params.push(search, search, number, number);
+    }
+    const status = searchParams.get('status') || 'all';
+    if (!['all', 'draft', 'pending', 'signed', 'expired', 'cancelled'].includes(status)) {
+      throw new RequestError(400, 'Неизвестный статус документа.');
+    }
+    const filter = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+    const visible = `WITH visible AS (
+      SELECT ${metadata}, ${documentStatus} AS document_status FROM documents ${filter}
+    )`;
+    const counts = Object.fromEntries(db.prepare(`${visible}
+      SELECT document_status AS status, COUNT(*) AS count FROM visible GROUP BY document_status`)
+      .all(...params).map(({ status: key, count }) => [key, count]));
+    counts.all = Object.values(counts).reduce((total, count) => total + count, 0);
+    const pageConditions = [];
+    if (status !== 'all') {
+      pageConditions.push('document_status = ?');
+      params.push(status);
+    }
     const before = searchParams.get('before');
     if (before) {
       const cursor = findById(before, actor);
-      conditions.push('(created, id) < (?, ?)');
+      pageConditions.push('(created, id) < (?, ?)');
       params.push(cursor.created, cursor.id);
     }
-    const filter = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
-    const rows = db.prepare(`SELECT ${metadata} FROM documents ${filter} ORDER BY created DESC, id DESC LIMIT 51`).all(...params);
-    return json(res, { mode: config.demo ? 'demo' : 'production',
+    const pageFilter = pageConditions.length ? 'WHERE ' + pageConditions.join(' AND ') : '';
+    const rows = db.prepare(`${visible} SELECT * FROM visible ${pageFilter} ORDER BY created DESC, id DESC LIMIT 51`).all(...params);
+    return json(res, { mode: config.demo ? 'demo' : 'production', counts,
       next: rows.length > 50 ? rows[49].id : null, documents: rows.slice(0, 50).map(summary) });
   }
   if (pathname === '/api/documents' && req.method === 'POST') {

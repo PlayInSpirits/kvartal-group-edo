@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Keystore,
     [Parameter(Mandatory = $true)][string]$ServerUrl,
     [string]$LanCertificate,
-    [string]$Version = 'v0.03',
+    [string]$Version = 'v0.04',
     [string]$Alias = 'kvartal-edo',
     [string]$Output
 )
