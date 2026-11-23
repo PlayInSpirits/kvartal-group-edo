@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - 'v*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -12,8 +17,12 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 15
+    env:
+      APK_VERSION: ${{ inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.version || github.ref_name }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,7 +54,7 @@ jobs:
             $build = @{
               Keystore = $keystore
               ServerUrl = $env:EDO_SERVER_URL
-              Version = $env:GITHUB_REF_NAME
+              Version = $env:APK_VERSION
               Platform = 'android-35'
               BuildTools = '35.0.0'
             }
@@ -61,6 +70,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: kvartal-group-edo-${{ github.ref_name }}
-          path: release/kvartal-group-edo-${{ github.ref_name }}.apk
+          name: kvartal-group-edo-${{ env.APK_VERSION }}
+          path: release/kvartal-group-edo-${{ env.APK_VERSION }}.apk
           if-no-files-found: error
