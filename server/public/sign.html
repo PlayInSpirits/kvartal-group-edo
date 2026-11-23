@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Подписание · Kvartal Group ЭДО</title>
+  <link rel="icon" href="/brand.jpg">
+  <link rel="stylesheet" href="/sign.css">
+  <script src="/sign.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><img src="/brand.jpg" alt="" width="56" height="56"><strong>Kvartal Group ЭДО</strong></header>
+    <p class="demo" id="demo" hidden>Демонстрационный режим · СМС сохраняются на тестовом сервере</p>
+    <section aria-label="Документ">
+      <p class="eyebrow" id="label">Электронный документ</p>
+      <h1 id="title">Подписание документа</h1>
+      <p id="description">Загружаем документ…</p>
+      <a class="file" id="pdf" target="_blank" rel="noopener noreferrer" hidden>
+        <span class="file-type">PDF</span><span>Открыть документ</span><span aria-hidden="true">↗</span>
+      </a>
+    </section>
+    <section id="controls" aria-labelledby="confirmation" hidden>
+      <h2 id="confirmation">Подтверждение подписи</h2>
+      <details><summary>Соглашение об использовании ПЭП</summary><p id="agreement"></p></details>
+      <label class="check"><input type="checkbox" id="consent"><span>Я ознакомился с документом и принимаю соглашение об использовании ПЭП.</span></label>
+      <button class="secondary" type="button" id="send" disabled>Получить код по СМС</button>
+      <form id="form" hidden>
+        <label for="code">Шестизначный код</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <button type="submit" id="submit">Подписать документ</button>
+      </form>
+    </section>
+    <p id="message" role="status" aria-live="polite" hidden></p>
+  </main>
+</body>
+</html>

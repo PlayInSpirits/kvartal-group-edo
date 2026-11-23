@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kvartal Group ЭДО</string>
+    <style name="EdoTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#1556BB</item>
+        <item name="android:statusBarColor">#EEF3FA</item>
+        <item name="android:navigationBarColor">#EEF3FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#EEF3FA</item>
+    </style>
+</resources>

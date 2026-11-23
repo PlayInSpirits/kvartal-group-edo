@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #14243d;
+  background: #eef3fa;
+  font-synthesis: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(100% - 32px, 590px); margin: 26px auto 64px; }
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+header img { border-radius: 18px; }
+header strong { font-size: 17px; letter-spacing: -.025em; }
+section { background: white; border: 1px solid #dce5f1; border-radius: 24px; padding: clamp(19px, 5vw, 32px); margin-top: 14px; }
+h1, h2, p { margin-top: 0; overflow-wrap: anywhere; }
+h1 { font-size: clamp(24px, 6vw, 35px); line-height: 1.12; letter-spacing: -.035em; margin-bottom: 12px; }
+h2 { font-size: 20px; margin-bottom: 15px; }
+p { line-height: 1.5; }
+#description { color: #4d607b; margin-bottom: 0; }
+.eyebrow { color: #1353bb; margin-bottom: 10px; font-size: 12px; font-weight: 700; }
+.file { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-top: 18px; padding: 12px; border-radius: 12px; background: #edf4ff; color: #12468e; font-weight: 650; text-decoration: none; }
+.file-type { font-size: 12px; font-weight: 750; padding: 6px 8px; border-radius: 6px; background: #d8e7ff; }
+details { color: #31537f; font-size: 14px; }
+summary { cursor: pointer; }
+details p { white-space: pre-wrap; margin: 9px 0; max-height: 250px; overflow: auto; }
+.check { display: flex; align-items: flex-start; gap: 10px; margin: 16px 0; line-height: 1.45; }
+.check input { margin-top: 3px; width: 17px; height: 17px; flex: 0 0 auto; accent-color: #1655c4; }
+button, #code { font: inherit; min-height: 46px; width: 100%; border-radius: 12px; }
+button { background: #1453b9; border: 1px solid #1453b9; color: white; padding: 10px 14px; cursor: pointer; font-weight: 700; }
+button.secondary { background: #edf4ff; color: #12468e; border-color: #dce8fb; }
+button:disabled { opacity: .57; cursor: default; }
+form { margin-top: 17px; }
+form label { display: block; font-size: 14px; margin-bottom: 6px; }
+#code { border: 1px solid #8b9db6; margin-bottom: 12px; padding: 8px 12px; font-size: 19px; letter-spacing: .25em; }
+:focus-visible { outline: 3px solid #447fd2; outline-offset: 2px; }
+.demo, #message { padding: 12px 15px; border-radius: 13px; font-size: 14px; background: #dfeaff; color: #19457e; }
+#message { margin-top: 14px; }
+#message.error { color: #821b28; background: #ffeaed; }
+[hidden] { display: none !important; }
