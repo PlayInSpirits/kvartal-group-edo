@@ -76,6 +76,8 @@ public final class MainActivity extends Activity {
     private String role;
     private LinearLayout page;
     private LinearLayout navigationBar;
+    private LinearLayout workspace;
+    private ImageView loginBackground;
     private ScrollView pageScroll;
     private View activityIndicator;
     private String screen, next, draftId, exportPath;
@@ -384,6 +386,9 @@ public final class MainActivity extends Activity {
 
     private void layout(String screenName, boolean navigation) {
         if (page == null) buildWorkspace();
+        boolean showLoginBackground = "login".equals(screenName);
+        loginBackground.setVisibility(showLoginBackground ? View.VISIBLE : View.GONE);
+        workspace.setBackgroundColor(showLoginBackground ? Color.TRANSPARENT : BG);
         boolean sameScreen = screenName.equals(screen);
         int scroll = sameScreen ? pageScroll.getScrollY() : 0;
         if (!sameScreen && "dashboard".equals(screen)) journalScroll = pageScroll.getScrollY();
@@ -408,8 +413,10 @@ public final class MainActivity extends Activity {
 
     private void buildWorkspace() {
         LinearLayout root = vertical();
+        workspace = root;
         root.setBackgroundColor(BG);
         LinearLayout bar = row();
+        bar.setBackgroundColor(BG);
         bar.setPadding(dp(18), dp(9), dp(18), dp(8));
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.brand);
@@ -432,6 +439,12 @@ public final class MainActivity extends Activity {
         navigationBar = vertical();
         append(root, navigationBar, 0);
         FrameLayout shell = new FrameLayout(this);
+        loginBackground = new ImageView(this);
+        loginBackground.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        loginBackground.setImageResource(R.drawable.login_building);
+        loginBackground.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        loginBackground.setVisibility(View.GONE);
+        shell.addView(loginBackground, new FrameLayout.LayoutParams(-1, -1));
         shell.addView(root, new FrameLayout.LayoutParams(-1, -1));
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
