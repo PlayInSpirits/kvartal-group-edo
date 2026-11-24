@@ -65,7 +65,7 @@ async function body(req, limit = 8192) {
   }
 }
 
-const website = await siteService({ db, config, env: process.env, send, json, body });
+const website = await siteService({ send });
 
 function findById(id, actor) {
   const doc = db.prepare(`SELECT ${metadata} FROM documents WHERE id = ?`).get(id);
@@ -322,7 +322,7 @@ async function route(req, res) {
   const url = new URL(req.url, config.base);
   const { pathname } = url;
   if (pathname === '/health' && req.method === 'GET') return json(res, { ok: true });
-  if ((pathname === '/' || pathname.startsWith('/site/')) && await website(req, res, url) !== false) return;
+  if (website(req, res, url)) return;
   if (pathname === '/server-status' && req.method === 'GET' && config.demo && config.bind === '127.0.0.1') {
     const escape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     return send(res, 200, 'text/html; charset=utf-8', `<!doctype html>
