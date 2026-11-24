@@ -9,6 +9,7 @@ import { createDocument, equal, hour, loadConfig, mac, maxPdfBytes, openStore, r
 import { staffService } from './staff.mjs';
 import { deliver, deliveryTarget } from './delivery.mjs';
 import { botEndpoint, handleBotUpdate } from './bots.mjs';
+import { siteService } from './site.mjs';
 
 const config = loadConfig(process.env);
 const db = openStore(config.dataDir);
@@ -63,6 +64,8 @@ async function body(req, limit = 8192) {
     throw new RequestError(400, 'Некорректный запрос.');
   }
 }
+
+const website = await siteService({ db, config, env: process.env, send, json, body });
 
 function findById(id, actor) {
   const doc = db.prepare(`SELECT ${metadata} FROM documents WHERE id = ?`).get(id);
@@ -319,6 +322,7 @@ async function route(req, res) {
   const url = new URL(req.url, config.base);
   const { pathname } = url;
   if (pathname === '/health' && req.method === 'GET') return json(res, { ok: true });
+  if ((pathname === '/' || pathname.startsWith('/site/')) && await website(req, res, url) !== false) return;
   if (pathname === '/server-status' && req.method === 'GET' && config.demo && config.bind === '127.0.0.1') {
     const escape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     return send(res, 200, 'text/html; charset=utf-8', `<!doctype html>
