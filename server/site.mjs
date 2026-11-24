@@ -1,35 +1,20 @@
 import { readFile } from 'node:fs/promises';
+import { roster } from './team.mjs';
 
 const office = '<a href="tel:+73462626230">+7 (3462) 62-62-30</a>';
-const portraits = {
-  'Оксана Фёдорова': '2523411', 'Наталья Алексеева': '23500', 'Светлана Пигарева': '719892',
-  'Ольга Громова': '5879405', 'Дарья Зеленина': '4485358', 'Алла Матвиец': '12180114',
-  'Светлана Кушникова': '1155184', 'Екатерина Верисоцкая': '16245755', 'Ольга Змановская': '43225'
-};
-const roster = [
-  ['Оксана Фёдорова', 'Руководитель агентства, юрист', 'Сопровождает покупку и продажу новостроек, вторичного жилья и загородных объектов.'],
-  ['Наталья Алексеева', 'Риелтор', 'Работает со сделками в Сургуте и помогает купить или продать недвижимость в других городах.'],
-  ['Светлана Пигарева', 'Риелтор', 'Помогает подобрать жильё и сопровождать дистанционные сделки.'],
-  ['Ольга Громова', 'Риелтор', 'Подбор и продажа новостроек и вторичного жилья. Юридическое образование.'],
-  ['Дарья Зеленина', 'Риелтор'],
-  ['Наталья Покосовская', 'Риелтор'],
-  ['Алла Матвиец', 'Риелтор'],
-  ['Светлана Кушникова', 'Риелтор'],
-  ['Екатерина Верисоцкая', 'Риелтор'],
-  ['Ольга Змановская', 'Риелтор'],
-  ['Татьяна Ерошенко', 'Риелтор'],
-  ['Рамиля Абрамова', 'Риелтор']
-];
-
-function person([name, role, description, phone]) {
+function person({ id, name, role = 'Риелтор', impression, phone, portrait, photoSource }) {
   const initials = name.split(' ').map((part) => part[0]).join('');
-  const contact = phone ? `<a href="tel:+${phone.replace(/\D/g, '')}">${phone}</a>` : office;
-  const avatar = portraits[name] ? `<img class="portrait" src="/site/people/${portraits[name]}.png" width="96" height="96" alt="" loading="lazy">`
+  const profile = id ? `https://agencies.domclick.ru/agent/${id}` : '';
+  const avatar = portrait ? `<img class="portrait" src="/site/people/${id}.png" width="96" height="96" alt="" loading="lazy">`
     : `<span class="initials" aria-hidden="true">${initials}</span>`;
-  return `<article class="tile person">${avatar}
+  const displayPhone = phone?.replace(/^(\+7)(\d{3})(\d{3})(\d{2})(\d{2})$/, '$1 $2 $3-$4-$5');
+  const photo = photoSource ? `<a class="photo-source" href="${photoSource}" aria-label="Источник фотографии — профессиональный канал ${name}">${avatar}</a>` : avatar;
+  return `<article class="tile person">${photo}
     <h3>${name}</h3><p>${role}</p>
-    ${description ? `<details><summary>О специалисте</summary><p>${description}</p></details>` : ''}
-    <div class="person-contact">${phone ? '' : '<span>Телефон офиса</span>'}${contact}</div></article>`;
+    ${impression ? `<details class="impression"><summary>Впечатления клиентов</summary><p>${impression.text}</p>
+      <a href="${profile}/reviews">На основе ${impression.reviews} · Домклик</a></details>` : ''}
+    ${phone ? `<div class="person-contact"><a href="tel:${phone}">${displayPhone}</a>
+      <a class="profile-source" href="${profile}">Профиль и телефон на Домклик</a></div>` : ''}</article>`;
 }
 
 const cityNames = { surgut: 'Сургут', spb: 'Санкт-Петербург' };
@@ -55,12 +40,6 @@ const carousel = `<section class="section partner-section" aria-labelledby="part
     <a class="partner vk" href="https://vk.ru/kvartalgrupp"><span>Сообщество агентства</span><strong>ВКонтакте</strong><small>Публикации и контакты</small></a>
   </div></section>`;
 
-const services = `<div class="grid">
-  <article class="tile"><h2>Покупка</h2><p>Подберём квартиры в новостройках и на вторичном рынке и поможем организовать просмотры.</p><a href="/contacts">Подобрать недвижимость</a></article>
-  <article class="tile"><h2>Продажа</h2><p>Обсудим условия продажи вашего объекта, подготовку документов и порядок сделки.</p><a href="/contacts">Обсудить продажу</a></article>
-  <article class="tile"><h2>Аренда</h2><p>Поможем с поиском жилых или коммерческих помещений.</p><a href="/contacts">Уточнить варианты</a></article>
-</div>`;
-
 const pages = {
   '/': {
     title: 'Агентство недвижимости',
@@ -68,21 +47,16 @@ const pages = {
       <div class="hero-brand"><img src="/site/kvartal-banner.png?v=5" alt="Kvartal Group на фоне ночного города" width="2172" height="724"></div>
       <div class="hero-cover"><div class="frame"><p class="label">Агентство недвижимости · с 2016 года</p>
       <h1>Недвижимость<br>без границ</h1><p class="hero-text">Помогаем купить, продать и арендовать недвижимость. Сопровождаем сделки дистанционно.</p>
-      <div class="actions"><a class="button primary" href="/contacts">Обсудить сделку</a><a class="button" href="/services">Посмотреть услуги</a></div></div></div>
+      <div class="actions"><a class="button primary" href="/contacts">Обсудить сделку</a></div></div></div>
     </section>
     <div class="frame">
       <section class="nation section"><h2>Работаем со всеми городами России</h2><p>Проводим сделки дистанционно. Поможем разобраться с документами и согласовать этапы без поездки в другой город.</p></section>
       ${carousel}
     </div>`
   },
-  '/services': {
-    title: 'Услуги',
-    content: () => `<div class="frame page"><header class="page-title"><p class="label">Kvartal Group</p><h1>Услуги агентства</h1></header>
-      ${services}<section class="nation section"><h2>Дистанционная сделка</h2><p>Обсудим задачу, подберём объект и согласуем последовательность действий онлайн.</p><a class="button primary" href="/contacts">Связаться с риелтором</a></section></div>`
-  },
   '/team': {
-    title: 'Команда',
-    content: () => `<div class="frame page"><header class="page-title"><p class="label">Kvartal Group</p><h1>Команда риелторов</h1></header>
+    title: 'Лицо агентства',
+    content: () => `<div class="frame page"><header class="page-title"><p class="label">Kvartal Group</p><h1>Лицо агентства</h1></header>
       <section class="leader" aria-label="Руководитель агентства">${person(roster[0])}</section>
       <section class="section"><h2>Специалисты</h2><div class="grid city-team">${roster.slice(1).map(person).join('')}</div></section></div>`
   },
@@ -90,7 +64,7 @@ const pages = {
     title: 'Контакты',
     content: (params) => {
       const city = params.get('city') === 'spb' ? 'spb' : 'surgut';
-      const contacts = city === 'surgut' ? roster.slice(0, 3) : [['Светлана', 'Контакт по Санкт-Петербургу']];
+      const contacts = city === 'surgut' ? roster.slice(0, 3) : [{ name: 'Светлана', role: 'Контакт по Санкт-Петербургу' }];
       return `<div class="frame page">
         <header class="page-title"><p class="label">Kvartal Group</p><h1>Контакты</h1></header>
         ${cityLinks(city)}
@@ -112,7 +86,7 @@ export async function siteService({ send }) {
     '/site/kvartal-banner.png': ['image/png', await read('kvartal-banner.png')],
     '/favicon.ico': ['image/png', await read('favicon.png')]
   };
-  for (const id of Object.values(portraits)) {
+  for (const { id } of roster.filter((agent) => agent.portrait)) {
     assets[`/site/people/${id}.png`] = ['image/png', await read(`people/${id}.png`)];
   }
   return (req, res, { pathname, searchParams }) => {

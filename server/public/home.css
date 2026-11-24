@@ -67,8 +67,10 @@ h1, h2, h3 { overflow-wrap: anywhere; text-wrap: balance; }
 .leader .portrait { width: 104px; height: 104px; }
 summary { cursor: pointer; }
 details p { margin-top: .4rem; }
+.impression a, .person-contact .profile-source { font-size: .875rem; color: var(--dim); font-weight: 540; }
+.impression a { display: inline-block; margin-top: .4rem; }
+.photo-source { width: fit-content; border-radius: 18px; }
 .person-contact, .phones { display: flex; align-items: flex-start; flex-direction: column; gap: .15rem; }
-.person-contact span { font-size: .875rem; }
 .office { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 1rem; border: 1px solid var(--line); border-radius: 26px; padding: clamp(1.15rem, 4vw, 2.4rem); background: #39171e; }
 address { font-style: normal; margin-block: .7rem; }
 .section-heading { display: flex; justify-content: space-between; align-items: end; gap: .7rem; }
