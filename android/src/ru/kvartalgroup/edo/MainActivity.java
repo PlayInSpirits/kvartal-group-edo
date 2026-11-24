@@ -512,7 +512,7 @@ public final class MainActivity extends Activity {
     }
 
     private int glassFill(int color) {
-        return (color & 0x00ffffff) | 0xe6000000;
+        return (color & 0x00ffffff) | 0xae000000;
     }
 
     private EditText field(LinearLayout box, String label, String hint, int type, int max) {
@@ -572,7 +572,8 @@ public final class MainActivity extends Activity {
         if (counts != null && documents.isEmpty()) {
             boolean initial = "all".equals(filter) && query.isEmpty();
             append(dashboardResults, emptyCard("dashboard", initial ? "Пока нет документов" : "Документы не найдены",
-                    initial ? "Загрузите PDF, чтобы отправить его клиенту на подпись." : "Измените запрос или выберите другой статус."), 9);
+                    initial ? "Загрузите PDF, чтобы отправить его клиенту на подпись." : "Измените запрос или выберите другой статус.",
+                    glassFill(SURFACE)), 9);
         }
         for (JSONObject doc : documents) {
             LinearLayout item = card(SURFACE, BORDER, 15);
@@ -614,7 +615,7 @@ public final class MainActivity extends Activity {
         search.setTextSize(14);
         search.setTextColor(INK);
         search.setHintTextColor(MUTED);
-        search.setBackground(shape(SURFACE, 13, BORDER));
+        search.setBackground(shape(glassFill(SURFACE), 13, BORDER));
         search.setPadding(dp(12), 0, dp(10), 0);
         search.setImeOptions(EditorInfo.IME_ACTION_DONE);
         search.setMinHeight(dp(48));
@@ -670,11 +671,11 @@ public final class MainActivity extends Activity {
     }
 
     private void emptyState(String icon, String title, String hint) {
-        append(page, emptyCard(icon, title, hint), 9);
+        append(page, emptyCard(icon, title, hint, SURFACE), 9);
     }
 
-    private LinearLayout emptyCard(String icon, String title, String hint) {
-        LinearLayout empty = card(SURFACE, BORDER, 16);
+    private LinearLayout emptyCard(String icon, String title, String hint, int fill) {
+        LinearLayout empty = card(fill, BORDER, 16);
         EdoIcon symbol = new EdoIcon(this, icon, ACCENT);
         symbol.setBackground(shape(LIGHT_ACCENT, 13, 0));
         symbol.setPadding(dp(10), dp(10), dp(10), dp(10));
