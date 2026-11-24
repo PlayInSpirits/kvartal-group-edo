@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { randomInt, randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { createDocument, equal, hour, loadConfig, mac, maxPdfBytes, openStore, randomToken,
   RequestError, sha256, statusOf, summary, transaction } from './store.mjs';
@@ -314,6 +315,22 @@ async function route(req, res) {
   const url = new URL(req.url, config.base);
   const { pathname } = url;
   if (pathname === '/health' && req.method === 'GET') return json(res, { ok: true });
+  if (pathname === '/server-status' && req.method === 'GET' && config.demo && config.bind === '127.0.0.1') {
+    const escape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    return send(res, 200, 'text/html; charset=utf-8', `<!doctype html>
+      <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Состояние сервера · Kvartal Group ЭДО</title>
+      <style>body{font:17px system-ui;background:#f5f3f6;color:#221725;margin:0;padding:2rem}main{max-width:38rem;margin:auto;background:white;padding:1.5rem 2rem;border-radius:1rem}dt{font-weight:600;margin-top:1em}dd{margin:.25em 0 0;overflow-wrap:anywhere}.state{color:#226843}</style>
+      <main><h1>Состояние сервера</h1><p class="state">Kvartal Group ЭДО работает</p><dl>
+      <dt>Имя машины</dt><dd>${escape(hostname())}</dd>
+      <dt>Режим</dt><dd>Закрытый тестовый</dd>
+      <dt>Адрес сайта подписания в настройках</dt><dd>${escape(config.base)}</dd>
+      <dt>Адрес Android API на сервере</dt><dd>https://127.0.0.1:${config.staffPort}</dd>
+      <dt>Публичный адрес приложения</dt><dd>В этом режиме не настроен</dd>
+      </dl></main></html>`, {
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+    });
+  }
   const botRoute = pathname.match(/^\/bots\/(telegram|max)$/);
   if (botRoute && req.method === 'POST') {
     const channel = botRoute[1];
