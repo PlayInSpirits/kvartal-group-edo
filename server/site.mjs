@@ -43,16 +43,29 @@ const carousel = `<section class="section partner-section" aria-labelledby="part
 const pages = {
   '/': {
     title: 'Агентство недвижимости',
-    content: () => `<section class="hero">
-      <div class="hero-brand"><img src="/site/kvartal-banner.png?v=5" alt="Kvartal Group на фоне ночного города" width="2172" height="724"></div>
-      <div class="hero-cover"><div class="frame"><p class="label">Агентство недвижимости · с 2016 года</p>
-      <h1>Недвижимость<br>без границ</h1><p class="hero-text">Помогаем купить, продать и арендовать недвижимость. Сопровождаем сделки дистанционно.</p>
-      <div class="actions"><a class="button primary" href="/contacts">Обсудить сделку</a></div></div></div>
-    </section>
+    content: () => `<h1 class="sr-only">Kvartal Group — агентство недвижимости</h1>
+    <div class="hero-brand"><img src="/site/kvartal-banner.png?v=5" alt="Kvartal Group на фоне ночного города" width="2172" height="724"></div>
     <div class="frame">
-      <section class="nation section"><h2>Работаем со всеми городами России</h2><p>Проводим сделки дистанционно. Поможем разобраться с документами и согласовать этапы без поездки в другой город.</p></section>
+      <div class="feature-rows">
+        <section class="feature"><div class="feature-copy">
+          <h2>Сделка там,<br>где удобно</h2><p>Подберём варианты, поможем с документами и сопроводим сделку дистанционно.</p>
+          <a class="button primary" href="/contacts">Обсудить сделку</a>
+        </div><div class="feature-image residence" aria-hidden="true"></div></section>
+        <section class="feature feature-cities"><div class="feature-copy">
+          <h2>Два города.<br>Вся Россия.</h2><p>Работаем по всей стране. В Сургуте и Санкт-Петербурге есть контакты агентства.</p>
+          ${cityLinks()}
+        </div><div class="feature-image city-view" aria-hidden="true"></div></section>
+        <section class="feature"><div class="feature-copy"><h2>Есть с кем<br>обсудить сделку</h2>
+          <p><strong>Оксана Фёдорова</strong><br>Руководитель агентства, юрист</p>
+          <a class="button" href="/team">Познакомиться с командой</a>
+        </div><img class="feature-image" src="/site/people/2523411.png" alt="Оксана Фёдорова"></section>
+      </div>
       ${carousel}
-    </div>`
+    </div>
+    <section class="home-contact"><div class="frame office"><div>
+      <h2>Обсудим вашу сделку</h2><address>Сургут · проспект Ленина, 21, кабинет 516</address>
+    </div><div class="actions"><a class="button primary" href="tel:+73462626230">+7 (3462) 62-62-30</a>
+      <a class="button" href="/contacts">Контакты</a></div></div></section>`
   },
   '/team': {
     title: 'Лицо агентства',
@@ -84,6 +97,8 @@ export async function siteService({ send }) {
     '/site/home.css': ['text/css; charset=utf-8', await read('home.css')],
     '/site/home.js': ['text/javascript; charset=utf-8', await read('home.js')],
     '/site/kvartal-banner.png': ['image/png', await read('kvartal-banner.png')],
+    '/site/residence.jpg': ['image/jpeg', await read('residence.jpg')],
+    '/site/city.jpg': ['image/jpeg', await read('city.jpg')],
     '/favicon.ico': ['image/png', await read('favicon.png')]
   };
   for (const { id } of roster.filter((agent) => agent.portrait)) {

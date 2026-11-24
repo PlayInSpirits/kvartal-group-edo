@@ -17,7 +17,6 @@ $settings = Join-Path $env:EDO_DATA_DIR 'staff-demo.json'
 if (!(Test-Path -LiteralPath $settings)) { throw 'Place the demo staff configuration in the data directory first.' }
 $account = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json
 $env:EDO_ADMIN_PHONE = $account.phone
-$env:EDO_ADMIN_PASSWORD = $account.password
 $env:EDO_EVIDENCE_KEY = $account.evidence
 if ($account.ednaApiKey) { $env:EDNA_API_KEY = $account.ednaApiKey }
 if ($account.ednaTelegramChannel) { $env:EDNA_TELEGRAM_CHANNEL = $account.ednaTelegramChannel }

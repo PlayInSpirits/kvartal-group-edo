@@ -47,11 +47,9 @@ export function loadConfig(env) {
     signingOrigins.add(url.origin);
   }
   const admin = phoneNumber(env.EDO_ADMIN_PHONE);
-  const password = env.EDO_ADMIN_PASSWORD || '';
   const secret = env.EDO_EVIDENCE_KEY || '';
-  if (!admin || password.length < (demo && !hostedDemo ? 8 : 12) || password.length > 128 ||
-      (!demo && password === '123456789') || !/^[!-~]{32,256}$/.test(secret)) {
-    throw new Error('Проверьте EDO_ADMIN_PHONE, EDO_ADMIN_PASSWORD и EDO_EVIDENCE_KEY.');
+  if (!admin || !/^[!-~]{32,256}$/.test(secret)) {
+    throw new Error('Проверьте EDO_ADMIN_PHONE и EDO_EVIDENCE_KEY.');
   }
   const agreement = env.EDO_AGREEMENT_FILE
     ? readFileSync(env.EDO_AGREEMENT_FILE, 'utf8').trim()
@@ -78,7 +76,7 @@ export function loadConfig(env) {
     return [channel, { token, secret }];
   }));
   return { demo, hostedDemo, previewMode, agreementConfigured: Boolean(env.EDO_AGREEMENT_FILE), port, staffPort,
-    base: base.origin, signingOrigins, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
+    base: base.origin, signingOrigins, bind, admin, secret, agreement, dataDir, tls, delivery, bots };
 }
 
 export function openStore(dataDir) {
@@ -88,7 +86,7 @@ export function openStore(dataDir) {
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS staff (
-      phone TEXT PRIMARY KEY, email TEXT, password TEXT NOT NULL,
+      phone TEXT PRIMARY KEY, email TEXT,
       role TEXT NOT NULL CHECK(role IN ('admin', 'employee')), created INTEGER NOT NULL, full_name TEXT
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -96,7 +94,7 @@ export function openStore(dataDir) {
       expires INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS invitations (
-      digest TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER, sealed_code TEXT
+      digest TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER, sealed_code TEXT, phone TEXT
     );
     CREATE TABLE IF NOT EXISTS bot_contacts (
       channel TEXT NOT NULL CHECK(channel IN ('telegram', 'max')),
@@ -118,7 +116,7 @@ export function openStore(dataDir) {
   transaction(db, () => {
     const columns = {
       staff: { full_name: 'TEXT' },
-      invitations: { sealed_code: 'TEXT' },
+      invitations: { sealed_code: 'TEXT', phone: 'TEXT' },
       documents: {
         code_length: 'INTEGER NOT NULL DEFAULT 6', delivery_id: 'TEXT', delivery_at: 'INTEGER',
         delivery_state: 'TEXT', delivery_channel: 'TEXT'
@@ -129,6 +127,9 @@ export function openStore(dataDir) {
       for (const [name, type] of Object.entries(additions)) {
         if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
       }
+    }
+    if (db.prepare('PRAGMA table_info(staff)').all().some((column) => column.name === 'password')) {
+      db.exec('PRAGMA secure_delete = ON; ALTER TABLE staff DROP COLUMN password');
     }
   });
   return db;

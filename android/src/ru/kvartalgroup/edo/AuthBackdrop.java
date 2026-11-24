@@ -24,6 +24,7 @@ final class AuthBackdrop extends View {
     private View form;
     private View viewport;
     private int navigationBottom;
+    private boolean fullBlur;
 
     AuthBackdrop(Context context, View header) {
         super(context);
@@ -33,6 +34,12 @@ final class AuthBackdrop extends View {
     void setForm(View form, View viewport) {
         this.form = form;
         this.viewport = viewport;
+        invalidate();
+    }
+
+    void setFullBlur(boolean enabled) {
+        if (fullBlur == enabled) return;
+        fullBlur = enabled;
         invalidate();
     }
 
@@ -58,12 +65,16 @@ final class AuthBackdrop extends View {
         float y = (getHeight() - height) / 2;
         imageBounds.set(x, y, x + width, y + height);
         paint.setAlpha(255);
-        canvas.drawBitmap(photo, null, imageBounds, paint);
+        canvas.drawBitmap(fullBlur ? formBlur : photo, null, imageBounds, paint);
 
         getLocationInWindow(origin);
         float headerBottom = topOf(header) + header.getHeight();
         paint.setColor(0x700f1412);
         canvas.drawRect(0, 0, getWidth(), headerBottom, paint);
+        if (fullBlur) {
+            paint.setColor(0xd0f6f5fc);
+            canvas.drawRect(0, headerBottom, getWidth(), getHeight(), paint);
+        }
         paint.setAlpha(255);
 
         if (form != null && form.getWidth() > 0) {

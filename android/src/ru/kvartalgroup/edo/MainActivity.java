@@ -76,6 +76,7 @@ public final class MainActivity extends Activity {
     private Api api;
     private String accountPhone;
     private String role;
+    private String fullName;
     private LinearLayout page;
     private LinearLayout navigationBar;
     private LinearLayout workspace;
@@ -183,74 +184,49 @@ public final class MainActivity extends Activity {
             return new Api(null).json("/api/auth/account", new JSONObject().put("phone", number));
         }, result -> {
             if (result.has("token")) enter(result);
-            else showAuth(result.optBoolean("registered"));
+            else showAuth();
         });
     }
 
-    private void showAuth(boolean registered) {
+    private void showAuth() {
         layout("login", false);
         LinearLayout welcome = gradientCard();
         append(page, welcome, 3);
-        gradientHeading(welcome, registered ? "Вход" : "Присоединиться к команде", registered ? "profile" : "team", registered ? 29 : 23);
+        gradientHeading(welcome, "Вход по приглашению", "team", 25);
         append(welcome, text("Номер SIM · " + accountPhone, 14, 0xfff0eaff, false), 8);
         LinearLayout box = card(0xaaffffff, 0xcaffffff, 17);
         append(page, box, 13);
         loginBackground.setForm(box, pageScroll);
-        EditText code = registered ? null : field(box, "Код администратора", "Код из приглашения",
+        EditText code = field(box, "Код администратора", "Код из приглашения",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 32);
-        EditText name = registered ? null : field(box, "ФИО", "Фамилия, имя, отчество",
+        EditText name = field(box, "ФИО", "Фамилия, имя, отчество",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 120);
-        int passwordType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        EditText password = field(box, registered ? "Пароль" : "Придумайте пароль",
-                registered ? "Введите пароль" : "От 8 символов", passwordType, 128);
-        EditText repeated = registered ? null : field(box, "Подтвердите пароль", "Повторите пароль", passwordType, 128);
-        CheckBox showPassword = new CheckBox(this);
-        showPassword.setText("Показать пароль");
-        showPassword.setOnCheckedChangeListener((view, checked) -> {
-            showPassword(password, checked);
-            if (repeated != null) showPassword(repeated, checked);
-        });
-        append(box, showPassword, 8);
-        CheckBox remember = new CheckBox(this);
-        remember.setText("Запомнить вход");
-        append(box, remember, 0);
-        append(box, button(registered ? "Войти" : "Активировать доступ", true, () -> {
-            String secret = password.getText().toString();
-            String confirmation = registered ? "" : repeated.getText().toString();
-            String invite = registered ? "" : code.getText().toString().trim();
-            String fullName = registered ? "" : name.getText().toString().trim();
-            boolean persist = remember.isChecked();
-            if (secret.length() < 8 || (!registered && (!secret.equals(confirmation) || invite.isEmpty() || fullName.isEmpty()))) {
-                notifyUser("Проверьте пароль и заполненные поля.");
+        append(box, button("Активировать доступ", true, () -> {
+            String invite = code.getText().toString().trim();
+            String enteredName = name.getText().toString().trim();
+            if (invite.isEmpty() || enteredName.isEmpty()) {
+                notifyUser("Введите ФИО и код администратора.");
                 return;
             }
             hideKeyboard();
             run(() -> {
-                JSONObject request = new JSONObject().put("phone", accountPhone).put("password", secret).put("remember", persist);
-                if (!registered) request.put("confirmation", confirmation).put("code", invite).put("fullName", fullName);
-                JSONObject session = new Api(null).json(registered ? "/api/auth/login" : "/api/auth/register", request);
+                JSONObject request = new JSONObject().put("phone", accountPhone).put("code", invite).put("fullName", enteredName);
+                JSONObject session = new Api(null).json("/api/auth/register", request);
                 credentials.clear();
-                if (persist) {
-                    try {
-                        credentials.save(accountPhone, session.getString("token"));
-                    } catch (Exception error) {
-                        session.put("rememberFailed", true);
-                    }
+                try {
+                    credentials.save(accountPhone, session.getString("token"));
+                } catch (Exception error) {
+                    session.put("rememberFailed", true);
                 }
                 return session;
             }, this::enter);
         }), 12);
     }
 
-    private void showPassword(EditText field, boolean show) {
-        int cursor = field.getSelectionEnd();
-        field.setTransformationMethod(show ? null : android.text.method.PasswordTransformationMethod.getInstance());
-        if (cursor >= 0) field.setSelection(Math.min(cursor, field.length()));
-    }
-
     private void enter(JSONObject session) {
         api = new Api(session.optString("token"));
         role = session.optString("role");
+        fullName = session.isNull("fullName") ? "" : session.optString("fullName");
         clearWorkspace();
         showDashboard();
         if (session.optBoolean("rememberFailed")) notifyUser("Сеанс не удалось запомнить на этом устройстве.");
@@ -265,6 +241,7 @@ public final class MainActivity extends Activity {
         credentials.clear();
         api = null;
         role = null;
+        fullName = null;
         clearWorkspace();
         choosePhone(accountPhone);
     }
@@ -346,7 +323,7 @@ public final class MainActivity extends Activity {
     private LinearLayout card(int color, int border, int inset) {
         LinearLayout card = vertical();
         card.setPadding(dp(inset), dp(inset), dp(inset), dp(inset));
-        card.setBackground(shape(color, 19, border));
+        card.setBackground(shape(api != null && color == SURFACE ? 0xeaffffff : color, 19, border));
         return card;
     }
 
@@ -391,9 +368,10 @@ public final class MainActivity extends Activity {
 
     private void layout(String screenName, boolean navigation) {
         if (page == null) buildWorkspace();
-        boolean showLoginBackground = "login".equals(screenName);
+        boolean showLoginBackground = "login".equals(screenName) || api != null;
+        loginBackground.setFullBlur(api != null);
         loginBackground.setVisibility(showLoginBackground ? View.VISIBLE : View.GONE);
-        if (!showLoginBackground) loginBackground.setForm(null, null);
+        loginBackground.setForm(null, null);
         workspace.setBackgroundColor(showLoginBackground ? Color.TRANSPARENT : BG);
         brandBar.setBackgroundColor(showLoginBackground ? Color.TRANSPARENT : BG);
         brandTitle.setTextColor(showLoginBackground ? Color.WHITE : INK);
@@ -504,7 +482,7 @@ public final class MainActivity extends Activity {
         line.setBackgroundColor(BORDER);
         root.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout units = row();
-        units.setBackgroundColor(SURFACE);
+        units.setBackgroundColor(0xdfffffff);
         units.setPadding(dp(8), dp(6), dp(8), dp(7));
         addTab(units, "Документы", "dashboard", active, this::openDocuments);
         if ("admin".equals(role)) addTab(units, "Команда", "team", active, this::loadTeam);
@@ -689,11 +667,12 @@ public final class MainActivity extends Activity {
         return label;
     }
 
-    private void createStaffCode() {
-        run(() -> api.json("/api/staff/invite", new JSONObject()), result -> {
+    private void createStaffCode(String phone) {
+        run(() -> api.json("/api/staff/invite", new JSONObject().put("phone", phone)), result -> {
             String code = result.optString("code");
             new AlertDialog.Builder(this).setTitle("Код для сотрудника")
-                    .setMessage(code + "\n\nКод действует сутки. Использовать его можно один раз.")
+                    .setMessage(code + (phone == null ? "" : "\n" + phone)
+                            + "\n\nКод действует сутки. Использовать его можно один раз.")
                     .setNegativeButton("Закрыть", null)
                     .setPositiveButton("Скопировать", (dialog, which) -> copySensitive("Код для сотрудника", code))
                     .setOnDismissListener(dialog -> loadTeam()).show();
@@ -790,7 +769,7 @@ public final class MainActivity extends Activity {
         append(page, invite, 14);
         append(invite, text("Приглашения", 19, INK, true), 0);
         if (team != null) append(invite, text("Действующих кодов · " + team.optInt("activeInvitations"), 14, MUTED, false), 8);
-        append(invite, button("Создать код для сотрудника", true, this::createStaffCode), 14);
+        append(invite, button("Создать код для нового номера", true, () -> createStaffCode(null)), 14);
         append(invite, button("Действующие коды", false, this::loadInvitationCodes), 8);
         append(page, button("Обновить команду", false, this::loadTeam), 10);
         JSONArray members = team == null ? null : team.optJSONArray("members");
@@ -799,8 +778,10 @@ public final class MainActivity extends Activity {
             LinearLayout item = card(SURFACE, BORDER, 15);
             append(item, text(roleLabel(member.optString("role")), 13, ACCENT, true), 0);
             if (!member.isNull("fullName")) append(item, text(member.optString("fullName"), 17, INK, true), 7);
-            append(item, text(member.optString("phone"), 17, INK, true), 7);
+            String number = member.optString("phone");
+            append(item, text(number, 17, INK, true), 7);
             if (!member.isNull("email")) append(item, text(member.optString("email"), 14, MUTED, false), 6);
+            append(item, button("Создать код для номера", false, () -> createStaffCode(number)), 8);
             append(page, item, 10);
         }
     }
@@ -822,6 +803,7 @@ public final class MainActivity extends Activity {
             String code = invite.isNull("code") ? "" : invite.optString("code");
             LinearLayout item = card(SURFACE, BORDER, 15);
             append(item, text(code.isEmpty() ? "Код создан прежней версией" : code, 16, INK, true), 0);
+            if (!invite.isNull("phone")) append(item, text(invite.optString("phone"), 14, MUTED, false), 6);
             append(item, text("Действует до " + date(invite.optLong("expires")), 13, MUTED, false), 9);
             LinearLayout actions = row();
             if (!code.isEmpty()) addSideAction(actions, "Копировать", () -> copySensitive("Код сотрудника", code));
@@ -847,6 +829,7 @@ public final class MainActivity extends Activity {
         brand.setScaleType(ImageView.ScaleType.FIT_CENTER);
         account.addView(brand, new LinearLayout.LayoutParams(-1, dp(119)));
         append(account, text(roleLabel(role), 13, ACCENT, true), 5);
+        if (fullName != null && !fullName.isEmpty()) append(account, text(fullName, 20, INK, true), 8);
         append(account, text(accountPhone, 20, INK, true), 8);
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;

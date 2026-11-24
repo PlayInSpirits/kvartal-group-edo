@@ -208,9 +208,9 @@ async function staffRoute(req, res, url) {
     return json(res, await staff.publicRequest(auth[1], await body(req), address));
   }
   const actor = staff.actor(req);
-  if (pathname === '/api/session' && req.method === 'GET') return json(res, { phone: actor.phone, role: actor.role });
+  if (pathname === '/api/session' && req.method === 'GET') return json(res, { phone: actor.phone, role: actor.role, fullName: actor.fullName });
   if (pathname === '/api/session/logout' && req.method === 'POST') return json(res, staff.logout(actor));
-  if (pathname === '/api/staff/invite' && req.method === 'POST') return json(res, staff.invite(actor), 201);
+  if (pathname === '/api/staff/invite' && req.method === 'POST') return json(res, staff.invite(actor, await body(req)), 201);
   if (pathname === '/api/staff/invitations' && req.method === 'GET') return json(res, staff.invitations(actor));
   const revoke = pathname.match(/^\/api\/staff\/invitations\/([a-f0-9]{64})\/revoke$/);
   if (revoke && req.method === 'POST') return json(res, staff.revokeInvitation(actor, revoke[1]));
