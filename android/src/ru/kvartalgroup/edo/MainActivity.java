@@ -13,6 +13,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,6 +22,7 @@ import android.text.InputType;
 import android.text.InputFilter;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
@@ -77,7 +79,9 @@ public final class MainActivity extends Activity {
     private LinearLayout page;
     private LinearLayout navigationBar;
     private LinearLayout workspace;
-    private ImageView loginBackground;
+    private AuthBackdrop loginBackground;
+    private LinearLayout brandBar;
+    private TextView brandTitle;
     private ScrollView pageScroll;
     private View activityIndicator;
     private String screen, next, draftId, exportPath;
@@ -187,10 +191,11 @@ public final class MainActivity extends Activity {
         layout("login", false);
         LinearLayout welcome = gradientCard();
         append(page, welcome, 3);
-        gradientHeading(welcome, registered ? "Вход" : "Присоединиться к команде", registered ? "profile" : "team", 29);
+        gradientHeading(welcome, registered ? "Вход" : "Присоединиться к команде", registered ? "profile" : "team", registered ? 29 : 23);
         append(welcome, text("Номер SIM · " + accountPhone, 14, 0xfff0eaff, false), 8);
-        LinearLayout box = card(SURFACE, BORDER, 17);
+        LinearLayout box = card(0xaaffffff, 0xcaffffff, 17);
         append(page, box, 13);
+        loginBackground.setForm(box, pageScroll);
         EditText code = registered ? null : field(box, "Код администратора", "Код из приглашения",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 32);
         EditText name = registered ? null : field(box, "ФИО", "Фамилия, имя, отчество",
@@ -388,7 +393,21 @@ public final class MainActivity extends Activity {
         if (page == null) buildWorkspace();
         boolean showLoginBackground = "login".equals(screenName);
         loginBackground.setVisibility(showLoginBackground ? View.VISIBLE : View.GONE);
+        if (!showLoginBackground) loginBackground.setForm(null, null);
         workspace.setBackgroundColor(showLoginBackground ? Color.TRANSPARENT : BG);
+        brandBar.setBackgroundColor(showLoginBackground ? Color.TRANSPARENT : BG);
+        brandTitle.setTextColor(showLoginBackground ? Color.WHITE : INK);
+        getWindow().setStatusBarColor(showLoginBackground ? Color.TRANSPARENT : BG);
+        getWindow().setNavigationBarColor(showLoginBackground ? Color.TRANSPARENT : SURFACE);
+        if (Build.VERSION.SDK_INT >= 29) {
+            getWindow().setNavigationBarContrastEnforced(!showLoginBackground);
+        }
+        int windowFlags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (!showLoginBackground) {
+            windowFlags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        getWindow().getDecorView().setSystemUiVisibility(windowFlags);
         boolean sameScreen = screenName.equals(screen);
         int scroll = sameScreen ? pageScroll.getScrollY() : 0;
         if (!sameScreen && "dashboard".equals(screen)) journalScroll = pageScroll.getScrollY();
@@ -416,6 +435,7 @@ public final class MainActivity extends Activity {
         workspace = root;
         root.setBackgroundColor(BG);
         LinearLayout bar = row();
+        brandBar = bar;
         bar.setBackgroundColor(BG);
         bar.setPadding(dp(18), dp(9), dp(18), dp(8));
         ImageView logo = new ImageView(this);
@@ -425,12 +445,14 @@ public final class MainActivity extends Activity {
         logo.setClipToOutline(true);
         bar.addView(logo, new LinearLayout.LayoutParams(dp(39), dp(39)));
         TextView brand = text("Kvartal Group ЭДО", 16, INK, true);
+        brandTitle = brand;
         LinearLayout.LayoutParams weight = new LinearLayout.LayoutParams(0, -2, 1);
         weight.leftMargin = dp(10);
         bar.addView(brand, weight);
         append(root, bar, 0);
         pageScroll = new ScrollView(this);
         pageScroll.setFillViewport(true);
+        pageScroll.setOnScrollChangeListener((view, x, y, previousX, previousY) -> loginBackground.invalidate());
         page = vertical();
         page.setPadding(dp(18), dp(8), dp(18), dp(24));
         page.setFocusableInTouchMode(true);
@@ -439,9 +461,7 @@ public final class MainActivity extends Activity {
         navigationBar = vertical();
         append(root, navigationBar, 0);
         FrameLayout shell = new FrameLayout(this);
-        loginBackground = new ImageView(this);
-        loginBackground.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        loginBackground.setImageResource(R.drawable.login_building);
+        loginBackground = new AuthBackdrop(this, bar);
         loginBackground.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         loginBackground.setVisibility(View.GONE);
         shell.addView(loginBackground, new FrameLayout.LayoutParams(-1, -1));
@@ -453,7 +473,30 @@ public final class MainActivity extends Activity {
         progress.setVisibility(View.INVISIBLE);
         shell.addView(progress, new FrameLayout.LayoutParams(-1, dp(4), Gravity.TOP));
         activityIndicator = progress;
+        shell.setOnApplyWindowInsetsListener((view, insets) -> {
+            applyWorkspaceInsets(insets);
+            return insets;
+        });
         setContentView(shell);
+    }
+
+    private void applyWorkspaceInsets(WindowInsets insets) {
+        int left = insets.getSystemWindowInsetLeft();
+        int top = insets.getSystemWindowInsetTop();
+        int right = insets.getSystemWindowInsetRight();
+        int bottom = insets.getSystemWindowInsetBottom();
+        int navigationBottom = insets.getStableInsetBottom();
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            left = safe.left;
+            top = safe.top;
+            right = safe.right;
+            bottom = safe.bottom;
+            navigationBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        }
+        workspace.setPadding(left, top, right, bottom);
+        loginBackground.setNavigationBottom(navigationBottom);
     }
 
     private void addNavigation(LinearLayout root, String active) {
