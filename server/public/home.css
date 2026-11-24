@@ -52,11 +52,8 @@ h1, h2, h3 { overflow-wrap: anywhere; text-wrap: balance; }
 .page-title { margin-bottom: 1.5rem; }
 .page-title h1 { font-size: clamp(2.25rem, 6vw, 4.7rem); }
 .section { margin-block: clamp(1.75rem, 4vw, 3.2rem); }
-.nation, .city-box { padding: clamp(1.15rem, 4vw, 2.1rem); border-radius: 26px; border: 1px solid var(--line); }
-.nation { background: linear-gradient(120deg, #4d1721, #3b111a 67%, #60232c); }
+.nation { padding: clamp(1.15rem, 4vw, 2.1rem); border-radius: 26px; border: 1px solid var(--line); background: linear-gradient(120deg, #4d1721, #3b111a 67%, #60232c); }
 .nation p:last-child { margin-bottom: 0; }
-.city-box { background: #251318; }
-.city-box .city-links { margin-top: 1rem; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .city-team { margin-top: 1rem; }
 .tile { display: grid; align-content: start; gap: .65rem; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); padding: clamp(1.1rem, 3vw, 1.7rem); min-width: 0; }

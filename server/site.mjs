@@ -72,7 +72,6 @@ const pages = {
     </section>
     <div class="frame">
       <section class="nation section"><h2>Работаем со всеми городами России</h2><p>Проводим сделки дистанционно. Поможем разобраться с документами и согласовать этапы без поездки в другой город.</p></section>
-      <section class="city-box section"><h2>Контакты по городам</h2>${cityLinks()}</section>
       ${carousel}
     </div>`
   },
