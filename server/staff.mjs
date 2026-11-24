@@ -127,7 +127,7 @@ export async function staffService(db, config) {
     const id = mac(config.secret, 'device-request:' + number + ':' + input.proof);
     const now = Date.now();
     return transaction(db, () => {
-      const account = db.prepare("SELECT role, full_name AS fullName FROM staff WHERE phone = ? AND role = 'employee'").get(number);
+      const account = db.prepare('SELECT role, full_name AS fullName FROM staff WHERE phone = ?').get(number);
       if (action === 'device-request' && account) {
         db.prepare('DELETE FROM device_requests WHERE expires <= ?').run(now);
         const count = db.prepare('SELECT COUNT(*) AS n FROM device_requests WHERE phone = ? AND decision IS NULL').get(number).n;
@@ -156,14 +156,13 @@ export async function staffService(db, config) {
     requireAdmin(user);
     return db.prepare(`SELECT dr.id, dr.phone, dr.created, st.full_name AS fullName
       FROM device_requests dr JOIN staff st ON st.phone = dr.phone
-      WHERE st.role = 'employee' AND dr.expires > ? AND dr.decision IS NULL ORDER BY dr.created DESC`).all(Date.now());
+      WHERE dr.expires > ? AND dr.decision IS NULL ORDER BY dr.created DESC`).all(Date.now());
   }
 
   function decideDevice(user, id, decision) {
     requireAdmin(user);
     const updated = db.prepare(`UPDATE device_requests SET decision = ?
-      WHERE id = ? AND expires > ? AND decision IS NULL
-        AND phone IN (SELECT phone FROM staff WHERE role = 'employee')`).run(decision, id, Date.now());
+      WHERE id = ? AND expires > ? AND decision IS NULL`).run(decision, id, Date.now());
     if (!updated.changes) throw new RequestError(404, 'Заявка уже обработана или истекла.');
     return { ok: true };
   }
