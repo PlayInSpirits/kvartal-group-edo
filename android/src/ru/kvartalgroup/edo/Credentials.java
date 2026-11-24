@@ -17,7 +17,11 @@ final class Credentials {
     private final SharedPreferences preferences;
 
     Credentials(Context context) {
-        preferences = context.getSharedPreferences("staff-session", Context.MODE_PRIVATE);
+        this(context, "staff-session");
+    }
+
+    Credentials(Context context, String name) {
+        preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE);
     }
 
     String phone() {

@@ -96,6 +96,11 @@ export function openStore(dataDir) {
     CREATE TABLE IF NOT EXISTS invitations (
       digest TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER, sealed_code TEXT, phone TEXT
     );
+    CREATE TABLE IF NOT EXISTS device_requests (
+      id TEXT PRIMARY KEY, phone TEXT NOT NULL REFERENCES staff(phone),
+      created INTEGER NOT NULL, expires INTEGER NOT NULL,
+      decision TEXT, session_digest TEXT
+    );
     CREATE TABLE IF NOT EXISTS bot_contacts (
       channel TEXT NOT NULL CHECK(channel IN ('telegram', 'max')),
       phone TEXT NOT NULL, user_id INTEGER NOT NULL,

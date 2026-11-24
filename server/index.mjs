@@ -200,7 +200,7 @@ function sign(token, input) {
 async function staffRoute(req, res, url) {
   if (config.demo && !req.socket.encrypted) throw new RequestError(404, 'Страница не найдена.');
   const { pathname, searchParams } = url;
-  const auth = pathname.match(/^\/api\/auth\/(account|login|register)$/);
+  const auth = pathname.match(/^\/api\/auth\/(account|login|register|device-request|device-status)$/);
   if (auth && req.method === 'POST') {
     const forwarded = req.headers['x-real-ip'];
     const address = config.hostedDemo && req.socket.remoteAddress === '127.0.0.1' &&
@@ -214,13 +214,15 @@ async function staffRoute(req, res, url) {
   if (pathname === '/api/staff/invitations' && req.method === 'GET') return json(res, staff.invitations(actor));
   const revoke = pathname.match(/^\/api\/staff\/invitations\/([a-f0-9]{64})\/revoke$/);
   if (revoke && req.method === 'POST') return json(res, staff.revokeInvitation(actor, revoke[1]));
+  const decision = pathname.match(/^\/api\/staff\/device-requests\/([a-f0-9]{64})\/(approved|denied)$/);
+  if (decision && req.method === 'POST') return json(res, staff.decideDevice(actor, decision[1], decision[2]));
   if (pathname === '/api/staff' && req.method === 'GET') {
     if (actor.role !== 'admin') throw new RequestError(403, 'Список команды доступен администратору.');
     const members = db.prepare(`SELECT phone, email, role, created, full_name AS fullName FROM staff
       ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, created DESC`).all();
     const activeInvitations = db.prepare('SELECT COUNT(*) AS count FROM invitations WHERE used IS NULL AND expires > ?')
       .get(Date.now()).count;
-    return json(res, { members, activeInvitations });
+    return json(res, { members, activeInvitations, deviceRequests: staff.deviceRequests(actor) });
   }
   if (pathname === '/api/clients' && req.method === 'GET') {
     const scoped = actor.role === 'admin' ? '' : 'WHERE owner = ?';

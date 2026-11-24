@@ -55,8 +55,7 @@ export async function staffService(db, config) {
 
   const sessionLifetime = 30 * 24 * hour;
 
-  function startSession(number, account) {
-    const token = randomToken(32);
+  function startSession(number, account, token = randomToken(32)) {
     const now = Date.now();
     db.prepare('DELETE FROM sessions WHERE expires <= ?').run(now);
     db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(sha256(token), number, now + sessionLifetime);
@@ -64,8 +63,11 @@ export async function staffService(db, config) {
   }
 
   async function publicRequest(action, input, address) {
-    throttle(action, address, action === 'account' ? 30 : 8);
+    throttle(action, address, action === 'device-status' ? 400 : action === 'account' ? 30 : 8);
     const number = phone(input);
+    if (action === 'device-request' || action === 'device-status') {
+      return deviceRequest(action, input, number);
+    }
     if (action === 'account') return { activationRequired: true };
     if (action === 'login' || Object.hasOwn(input, 'password')) {
       throw new RequestError(426, 'Обновите приложение для входа по приглашению.');
@@ -115,7 +117,55 @@ export async function staffService(db, config) {
   }
 
   function requireAdmin(user) {
-    if (user.role !== 'admin') throw new RequestError(403, 'Коды создаёт администратор.');
+    if (user.role !== 'admin') throw new RequestError(403, 'Действие доступно администратору.');
+  }
+
+  function deviceRequest(action, input, number) {
+    if (typeof input.proof !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(input.proof)) {
+      throw new RequestError(400, 'Не удалось проверить заявку с этого устройства.');
+    }
+    const id = mac(config.secret, 'device-request:' + number + ':' + input.proof);
+    const now = Date.now();
+    return transaction(db, () => {
+      const account = db.prepare("SELECT role, full_name AS fullName FROM staff WHERE phone = ? AND role = 'employee'").get(number);
+      if (action === 'device-request' && account) {
+        db.prepare('DELETE FROM device_requests WHERE expires <= ?').run(now);
+        const count = db.prepare('SELECT COUNT(*) AS n FROM device_requests WHERE phone = ? AND decision IS NULL').get(number).n;
+        if (count < 5) {
+          db.prepare('INSERT OR IGNORE INTO device_requests (id, phone, created, expires) VALUES (?, ?, ?, ?)')
+            .run(id, number, now, now + 24 * hour);
+        }
+      }
+      const row = db.prepare('SELECT decision, session_digest FROM device_requests WHERE id = ? AND expires > ?')
+        .get(id, now);
+      if (!row || !account) return { state: 'unavailable' };
+      if (row.decision === 'denied') return { state: 'denied' };
+      if (row.decision !== 'approved') return { state: 'pending', reference: id.slice(0, 8).toUpperCase() };
+      const token = Buffer.from(mac(config.secret, 'device-session:' + input.proof + ':' + id), 'hex').toString('base64url');
+      if (!row.session_digest) {
+        const session = startSession(number, account, token);
+        db.prepare('UPDATE device_requests SET session_digest = ? WHERE id = ?').run(sha256(token), id);
+        return session;
+      }
+      const active = db.prepare('SELECT 1 FROM sessions WHERE digest = ? AND expires > ?').get(row.session_digest, now);
+      return active ? { token, ...account, phone: number } : { state: 'unavailable' };
+    });
+  }
+
+  function deviceRequests(user) {
+    requireAdmin(user);
+    return db.prepare(`SELECT dr.id, dr.phone, dr.created, st.full_name AS fullName
+      FROM device_requests dr JOIN staff st ON st.phone = dr.phone
+      WHERE st.role = 'employee' AND dr.expires > ? AND dr.decision IS NULL ORDER BY dr.created DESC`).all(Date.now());
+  }
+
+  function decideDevice(user, id, decision) {
+    requireAdmin(user);
+    const updated = db.prepare(`UPDATE device_requests SET decision = ?
+      WHERE id = ? AND expires > ? AND decision IS NULL
+        AND phone IN (SELECT phone FROM staff WHERE role = 'employee')`).run(decision, id, Date.now());
+    if (!updated.changes) throw new RequestError(404, 'Заявка уже обработана или истекла.');
+    return { ok: true };
   }
 
   function invite(user, input = {}) {
@@ -157,5 +207,5 @@ export async function staffService(db, config) {
     return { ok: true };
   }
 
-  return { publicRequest, actor, invite, invitations, revokeInvitation, logout };
+  return { publicRequest, actor, invite, invitations, revokeInvitation, logout, deviceRequests, decideDevice };
 }

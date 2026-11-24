@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
     };
     private final Runnable pollInvitations = this::pollInvitationState;
     private Credentials credentials;
+    private Credentials deviceRequestCredentials;
     private Api api;
     private String accountPhone;
     private String role;
@@ -107,6 +108,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         credentials = new Credentials(this);
+        deviceRequestCredentials = new Credentials(this, "staff-device-request");
         layout("entry", false);
         append(page, text("Вход для сотрудников", 26, INK, true), 0);
         append(page, text("Для входа нужен номер телефона, указанный на SIM.", 15, MUTED, false), 10);
@@ -185,14 +187,79 @@ public final class MainActivity extends Activity {
                 }
                 credentials.clear();
             }
-            return new Api(null).json("/api/auth/account", new JSONObject().put("phone", number));
-        }, result -> {
-            if (result.has("token")) enter(result);
-            else showAuth();
-        });
+            if (number.equals(deviceRequestCredentials.phone())) {
+                return checkDeviceRequest(number, false);
+            }
+            return new JSONObject();
+        }, this::displayAccess);
     }
 
     private void showAuth() {
+        layout("login", false);
+        LinearLayout welcome = gradientCard();
+        append(page, welcome, 3);
+        gradientHeading(welcome, "Вход для сотрудников", "team", 25);
+        append(welcome, text("Номер SIM · " + accountPhone, 14, 0xfff0eaff, false), 8);
+        LinearLayout box = card(0xaaffffff, 0xcaffffff, 17);
+        append(page, box, 13);
+        loginBackground.setForm(box, pageScroll);
+        append(box, text("Администратор один раз подтвердит это устройство.", 15, INK, false), 0);
+        append(box, button("Запросить доступ", true, () -> {
+            String number = accountPhone;
+            run(() -> checkDeviceRequest(number, true), this::displayAccess);
+        }), 12);
+        append(box, button("У меня есть приглашение", false, this::showInvitationAuth), 8);
+    }
+
+    private JSONObject checkDeviceRequest(String number, boolean create) throws Exception {
+        String proof = number.equals(deviceRequestCredentials.phone()) ? deviceRequestCredentials.token() : "";
+        if (create && proof.isEmpty()) {
+            byte[] bytes = new byte[32];
+            new java.security.SecureRandom().nextBytes(bytes);
+            proof = android.util.Base64.encodeToString(bytes,
+                    android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING);
+            deviceRequestCredentials.save(number, proof);
+        }
+        if (proof.isEmpty()) return new JSONObject();
+        JSONObject request = new JSONObject().put("phone", number).put("proof", proof);
+        JSONObject result = new Api(null).json(create ? "/api/auth/device-request" : "/api/auth/device-status", request);
+        if (result.has("token")) {
+            try {
+                credentials.save(number, result.getString("token"));
+                deviceRequestCredentials.clear();
+            } catch (Exception error) {
+                result.put("rememberFailed", true);
+            }
+        } else if (!"pending".equals(result.optString("state"))) {
+            deviceRequestCredentials.clear();
+        }
+        return result;
+    }
+
+    private void displayAccess(JSONObject result) {
+        if (result.has("token")) {
+            enter(result);
+            return;
+        }
+        String state = result.optString("state");
+        if (!"pending".equals(state)) {
+            showAuth();
+            if ("denied".equals(state)) notifyUser("Администратор отклонил заявку.");
+            if ("unavailable".equals(state)) notifyUser("Заявка недоступна. Попробуйте снова или обратитесь к администратору.");
+            return;
+        }
+        if ("device-wait".equals(screen)) return;
+        layout("device-wait", false);
+        LinearLayout box = card(0xaaffffff, 0xcaffffff, 17);
+        append(page, box, 13);
+        loginBackground.setForm(box, pageScroll);
+        append(box, text("Ждём подтверждения", 23, INK, true), 0);
+        append(box, text("Сообщите администратору номер заявки. Вход откроется автоматически.", 15, INK, false), 8);
+        append(box, text("Заявка · " + result.optString("reference"), 20, INK, true), 10);
+        append(box, button("У меня есть приглашение", false, this::showInvitationAuth), 12);
+    }
+
+    private void showInvitationAuth() {
         layout("login", false);
         LinearLayout welcome = gradientCard();
         append(page, welcome, 3);
@@ -228,6 +295,7 @@ public final class MainActivity extends Activity {
     }
 
     private void enter(JSONObject session) {
+        if (!session.optBoolean("rememberFailed")) deviceRequestCredentials.clear();
         api = new Api(session.optString("token"));
         role = session.optString("role");
         fullName = session.isNull("fullName") ? "" : session.optString("fullName");
@@ -372,7 +440,7 @@ public final class MainActivity extends Activity {
 
     private void layout(String screenName, boolean navigation) {
         if (page == null) buildWorkspace();
-        boolean showLoginBackground = "login".equals(screenName) || api != null;
+        boolean showLoginBackground = "login".equals(screenName) || "device-wait".equals(screenName) || api != null;
         loginBackground.setFullBlur(api != null);
         loginBackground.setVisibility(showLoginBackground ? View.VISIBLE : View.GONE);
         loginBackground.setForm(null, null);
@@ -766,6 +834,10 @@ public final class MainActivity extends Activity {
     private void pollInvitationState() {
         if (!resumed) return;
         main.postDelayed(pollInvitations, 4000);
+        if (api == null && "device-wait".equals(screen)) {
+            pollDeviceRequest();
+            return;
+        }
         if (busy || checkingInvitations || api == null || !"admin".equals(role)
                 || !("team".equals(screen) || "codes".equals(screen))) return;
         Api session = api;
@@ -791,9 +863,57 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void pollDeviceRequest() {
+        if (busy || checkingInvitations) return;
+        checkingInvitations = true;
+        String number = accountPhone;
+        int generation = requestGeneration;
+        worker.execute(() -> {
+            JSONObject result;
+            try {
+                result = checkDeviceRequest(number, false);
+            } catch (Exception ignored) {
+                result = null;
+            }
+            JSONObject fresh = result;
+            main.post(() -> {
+                checkingInvitations = false;
+                if (fresh != null && api == null && "device-wait".equals(screen)
+                        && requestGeneration == generation && number.equals(accountPhone)) {
+                    displayAccess(fresh);
+                }
+            });
+        });
+    }
+
     private void showTeam() {
         layout("team", true);
         append(page, text("Команда", 28, INK, true), 0);
+        LinearLayout requests = card(SURFACE, BORDER, 16);
+        append(page, requests, 14);
+        append(requests, text("Запросы доступа", 19, INK, true), 0);
+        JSONArray pending = team == null ? null : team.optJSONArray("deviceRequests");
+        if (pending == null || pending.length() == 0) {
+            append(requests, text("Нет заявок на подтверждение", 14, MUTED, false), 8);
+        }
+        for (int index = 0; pending != null && index < pending.length(); index++) {
+            JSONObject request = pending.optJSONObject(index);
+            if (request == null) continue;
+            String id = request.optString("id");
+            String reference = id.substring(0, 8).toUpperCase(java.util.Locale.ROOT);
+            String number = request.optString("phone");
+            String name = request.isNull("fullName") ? number : request.optString("fullName");
+            LinearLayout item = card(SURFACE, BORDER, 12);
+            append(requests, item, 8);
+            append(item, text(name, 17, INK, true), 0);
+            append(item, text(number + " · " + reference, 14, MUTED, false), 4);
+            append(item, button("Подтвердить", true, () -> new AlertDialog.Builder(this)
+                    .setTitle("Подтвердить устройство?")
+                    .setMessage("Свяжитесь с сотрудником по известному вам контакту и сверьте номер заявки " + reference + ".")
+                    .setPositiveButton("Подтвердить", (dialog, which) -> decideDeviceRequest(id, "approved"))
+                    .setNegativeButton("Отмена", null).show()), 8);
+            append(item, button("Отклонить", false, () -> decideDeviceRequest(id, "denied")), 4);
+        }
         LinearLayout invite = card(SURFACE, BORDER, 16);
         append(page, invite, 14);
         append(invite, text("Приглашения", 19, INK, true), 0);
@@ -813,6 +933,13 @@ public final class MainActivity extends Activity {
             append(item, button("Создать код для номера", false, () -> createStaffCode(number)), 8);
             append(page, item, 10);
         }
+    }
+
+    private void decideDeviceRequest(String id, String decision) {
+        run(() -> {
+            api.json("/api/staff/device-requests/" + id + "/" + decision, new JSONObject());
+            return api.json("/api/staff", null);
+        }, result -> updateTeam("team", result));
     }
 
     private void loadInvitationCodes() {
