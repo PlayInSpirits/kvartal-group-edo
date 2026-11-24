@@ -59,7 +59,16 @@ export function loadConfig(env) {
     telegram: env.EDNA_TELEGRAM_CHANNEL || '',
     max: env.EDNA_MAX_CHANNEL || ''
   };
-  return { demo, port, staffPort, base: base.origin, bind, admin, password, secret, agreement, dataDir, tls, delivery };
+  const bots = Object.fromEntries(['telegram', 'max'].map((channel) => {
+    const prefix = `EDO_${channel.toUpperCase()}_BOT`;
+    const token = env[`${prefix}_TOKEN`] || '';
+    const secret = env[`${prefix}_WEBHOOK_SECRET`] || '';
+    if (token && (!/^[A-Za-z0-9_:-]+$/.test(token) || !/^[A-Za-z0-9_-]{24,256}$/.test(secret))) {
+      throw new Error(`Проверьте настройки бота ${channel}.`);
+    }
+    return [channel, { token, secret }];
+  }));
+  return { demo, port, staffPort, base: base.origin, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
 }
 
 export function openStore(dataDir) {
@@ -78,6 +87,11 @@ export function openStore(dataDir) {
     );
     CREATE TABLE IF NOT EXISTS invitations (
       digest TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER, sealed_code TEXT
+    );
+    CREATE TABLE IF NOT EXISTS bot_contacts (
+      channel TEXT NOT NULL CHECK(channel IN ('telegram', 'max')),
+      phone TEXT NOT NULL, user_id INTEGER NOT NULL,
+      PRIMARY KEY (channel, phone), UNIQUE (channel, user_id)
     );
     CREATE TABLE IF NOT EXISTS documents (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES staff(phone),

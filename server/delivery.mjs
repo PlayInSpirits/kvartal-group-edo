@@ -1,7 +1,16 @@
 import { RequestError } from './store.mjs';
+import { sendBotMessage } from './bots.mjs';
 
-export function deliveryTarget(config, channel, phone) {
+export function deliveryTarget(config, channel, phone, db) {
   if (!['telegram', 'max'].includes(channel)) throw new RequestError(400, 'Выберите Telegram или MAX.');
+  if (config.bots[channel].token) {
+    if (config.demo && phone !== config.admin) {
+      throw new RequestError(403, 'В тестовом контуре отправка доступна только на номер владельца.');
+    }
+    const contact = db.prepare('SELECT user_id FROM bot_contacts WHERE channel = ? AND phone = ?').get(channel, phone);
+    if (!contact) throw new RequestError(409, 'Клиенту нужно открыть бота в выбранном мессенджере и поделиться номером.');
+    return { channel, userId: contact.user_id, preview: false };
+  }
   const subject = config.delivery[channel];
   if (!config.delivery.key || !subject) {
     if (config.demo) return { channel, preview: true };
@@ -15,6 +24,7 @@ export function deliveryTarget(config, channel, phone) {
 
 export async function deliver(config, target, id, phone, text) {
   if (target.preview) return;
+  if (target.userId) return sendBotMessage(config, target, text);
   try {
     const response = await fetch(`https://app.edna.ru/api/v1/out-messages/${target.channel}`, {
       method: 'POST',

@@ -6,6 +6,7 @@ import { createDocument, equal, hour, loadConfig, mac, maxPdfBytes, openStore, r
   RequestError, sha256, statusOf, summary, transaction } from './store.mjs';
 import { staffService } from './staff.mjs';
 import { deliver, deliveryTarget } from './delivery.mjs';
+import { botEndpoint, handleBotUpdate } from './bots.mjs';
 
 const config = loadConfig(process.env);
 const db = openStore(config.dataDir);
@@ -116,7 +117,7 @@ async function sendInvitation(id, actor, input) {
     if (Math.max(doc.invited || 0, doc.delivery_at || 0) > now - 15_000) {
       throw new RequestError(429, 'Подождите 15 секунд перед новой отправкой.');
     }
-    const target = deliveryTarget(config, input.channel, doc.phone);
+    const target = deliveryTarget(config, input.channel, doc.phone, db);
     const deliveryId = randomUUID();
     const token = randomToken();
     const code = newCode();
@@ -313,6 +314,13 @@ async function route(req, res) {
   const url = new URL(req.url, config.base);
   const { pathname } = url;
   if (pathname === '/health' && req.method === 'GET') return json(res, { ok: true });
+  const botRoute = pathname.match(/^\/bots\/(telegram|max)$/);
+  if (botRoute && req.method === 'POST') {
+    const channel = botRoute[1];
+    const bot = botEndpoint(config, channel, req.headers);
+    await handleBotUpdate(config, db, channel, bot, await body(req, 64 * 1024));
+    return json(res, { ok: true });
+  }
   if (pathname.startsWith('/api/')) return staffRoute(req, res, url);
   if (req.method === 'GET' && Object.hasOwn(assets, pathname)) return send(res, 200, ...assets[pathname]);
   const match = pathname.match(/^\/s\/([A-Za-z\d_-]{32})(?:\/(info|pdf|sign))?$/);
