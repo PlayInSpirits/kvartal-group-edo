@@ -20,6 +20,19 @@ if (carousel) {
   };
   back.addEventListener('click', () => slide(-1));
   next.addEventListener('click', () => slide(1));
+  carousel.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'touch') carousel.classList.remove('is-wheeling');
+  });
+  carousel.addEventListener('wheel', (event) => {
+    if (!event.cancelable || event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    const limit = carousel.scrollWidth - carousel.clientWidth;
+    const step = event.deltaY * (event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? carousel.clientWidth : 1);
+    const target = Math.max(0, Math.min(limit, carousel.scrollLeft + step));
+    if (Math.abs(target - carousel.scrollLeft) < 1) return;
+    event.preventDefault();
+    carousel.classList.add('is-wheeling');
+    carousel.scrollLeft = target;
+  }, { passive: false });
   carousel.addEventListener('scroll', update, { passive: true });
   new ResizeObserver(update).observe(carousel);
   update();
