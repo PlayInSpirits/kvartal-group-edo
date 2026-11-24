@@ -34,7 +34,7 @@ const carousel = `<section class="section partner-section" aria-labelledby="part
   <div class="carousel" tabindex="0" aria-label="Карточки партнёров и сервисов">
     <a class="partner domclick" href="https://agencies.domclick.ru/agency/272959"><span>Мы сотрудничаем с</span><strong>Домклик</strong><small>Объявления агентства и отзывы</small></a>
     <a class="partner telegram" href="https://t.me/kvartalgrupp"><span>Канал агентства</span><strong>Telegram</strong><small>Новости и подборки недвижимости</small></a>
-    <a class="partner avito" href="https://www.avito.ru/surgut/kvartiry?q=%D0%9A%D0%B2%D0%B0%D1%80%D1%82%D0%B0%D0%BB%20%D0%93%D1%80%D1%83%D0%BF%D0%BF"><span>Недвижимость в Сургуте</span><strong>Авито</strong><small>Поиск по названию агентства</small></a>
+    <a class="partner avito" href="https://www.avito.ru/brands/i84592159?src=sharing"><span>Профиль агентства</span><strong>Авито</strong><small>Объявления Kvartal Group</small></a>
     <a class="partner cian" href="https://www.cian.ru/company/50432148"><span>Профиль агентства</span><strong>Циан</strong><small>Объекты Kvartal Group</small></a>
     <a class="partner max" href="https://max.ru/channel_id8602264573_biz"><span>Канал агентства</span><strong>MAX</strong><small>Новости Kvartal Group</small></a>
     <a class="partner vk" href="https://vk.ru/kvartalgrupp"><span>Сообщество агентства</span><strong>ВКонтакте</strong><small>Публикации и контакты</small></a>
