@@ -4,7 +4,7 @@ import { sendBotMessage } from './bots.mjs';
 export function deliveryTarget(config, channel, phone, db) {
   if (!['telegram', 'max'].includes(channel)) throw new RequestError(400, 'Выберите Telegram или MAX.');
   if (config.bots[channel].token) {
-    if (config.demo && phone !== config.admin) {
+    if (config.previewMode && phone !== config.admin) {
       throw new RequestError(403, 'В тестовом контуре отправка доступна только на номер владельца.');
     }
     const contact = db.prepare('SELECT user_id FROM bot_contacts WHERE channel = ? AND phone = ?').get(channel, phone);
@@ -13,10 +13,10 @@ export function deliveryTarget(config, channel, phone, db) {
   }
   const subject = config.delivery[channel];
   if (!config.delivery.key || !subject) {
-    if (config.demo) return { channel, preview: true };
+    if (config.previewMode) return { channel, preview: true };
     throw new RequestError(503, 'На сервере ещё не подключён выбранный канал доставки.');
   }
-  if (config.demo && phone !== config.admin) {
+  if (config.previewMode && phone !== config.admin) {
     throw new RequestError(403, 'В тестовом контуре отправка доступна только на номер владельца.');
   }
   return { channel, subject, preview: false };

@@ -76,14 +76,14 @@ export function botEndpoint(config, channel, headers) {
 export async function handleBotUpdate(config, db, channel, bot, update) {
   const { id, phone, prompt } = channel === 'telegram' ? telegramContact(update) : maxContact(update, bot.token);
   if (!prompt) return;
-  if (phone && (!config.demo || phone === config.admin)) {
+  if (phone && (!config.previewMode || phone === config.admin)) {
     transaction(db, () => {
       db.prepare('DELETE FROM bot_contacts WHERE channel = ? AND user_id = ? AND phone <> ?').run(channel, id, phone);
       db.prepare(`INSERT INTO bot_contacts (channel, phone, user_id) VALUES (?, ?, ?)
         ON CONFLICT (channel, phone) DO UPDATE SET user_id = excluded.user_id`).run(channel, phone, id);
     });
   }
-  const linked = phone && (!config.demo || phone === config.admin);
+  const linked = phone && (!config.previewMode || phone === config.admin);
   const text = linked ? 'Номер подключён. Приглашения на подписание будут приходить в этот чат.'
     : phone ? 'В тестовом режиме доступен только номер администратора.' : contactPrompt;
   if (channel === 'telegram') {

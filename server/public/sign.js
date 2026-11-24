@@ -65,7 +65,6 @@ form.addEventListener('submit', async (event) => {
 async function load() {
   try {
     const doc = await api('info');
-    byId('demo').hidden = !doc.demo;
     byId('title').textContent = doc.title;
     if (doc.signed) return signed(doc.signed);
     if (doc.status !== 'pending') throw new Error('Ссылка недействительна. Попросите сотрудника прислать новую.');

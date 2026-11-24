@@ -26,6 +26,7 @@ export function phoneNumber(value) {
 export function loadConfig(env) {
   const demo = env.EDO_MODE === 'demo';
   const hostedDemo = demo && env.EDO_HOSTED_DEMO === '1';
+  const previewMode = demo && !hostedDemo;
   if (!demo && env.EDO_MODE !== 'production') throw new Error('Укажите EDO_MODE=demo или production.');
   const port = Number(env.EDO_PORT || 8792);
   const staffPort = Number(env.EDO_STAFF_PORT || 8793);
@@ -76,7 +77,8 @@ export function loadConfig(env) {
     }
     return [channel, { token, secret }];
   }));
-  return { demo, hostedDemo, port, staffPort, base: base.origin, signingOrigins, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
+  return { demo, hostedDemo, previewMode, agreementConfigured: Boolean(env.EDO_AGREEMENT_FILE), port, staffPort,
+    base: base.origin, signingOrigins, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
 }
 
 export function openStore(dataDir) {

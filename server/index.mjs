@@ -77,7 +77,8 @@ function findById(id, actor) {
 
 function publicDocument(token) {
   const doc = db.prepare(`SELECT ${metadata} FROM documents WHERE token = ?`).get(token);
-  if (!doc || doc.cancelled || doc.expires <= Date.now()) {
+  if (!doc || doc.cancelled || doc.expires <= Date.now() ||
+      (config.hostedDemo && !doc.signed && doc.delivery_state !== 'accepted')) {
     throw new RequestError(404, 'Ссылка недоступна или срок её действия истёк.');
   }
   return doc;
@@ -123,6 +124,9 @@ async function sendInvitation(id, actor, input) {
       throw new RequestError(429, 'Подождите 15 секунд перед новой отправкой.');
     }
     const target = deliveryTarget(config, input.channel, doc.phone, db);
+    if (!config.previewMode && !config.agreementConfigured) {
+      throw new RequestError(503, 'На сервере ещё не подключены условия подписания.');
+    }
     const deliveryId = randomUUID();
     const token = randomToken();
     const code = newCode();
@@ -130,7 +134,7 @@ async function sendInvitation(id, actor, input) {
     const text = [
       input.includeTitle === true ? doc.title : '',
       `Код подписи: ${code}`,
-      config.demo ? '' : `Подписать документ: ${link}`
+      config.previewMode ? '' : `Подписать документ: ${link}`
     ].filter(Boolean).join('\n');
     db.prepare("UPDATE documents SET delivery_id = ?, delivery_at = ?, delivery_state = 'sending', delivery_channel = ? WHERE id = ?")
       .run(deliveryId, now, target.channel, id);
@@ -145,10 +149,10 @@ async function sendInvitation(id, actor, input) {
   }
   return transaction(db, () => {
     const updated = db.prepare(`UPDATE documents SET token = ?, challenge = ?, invited = ?, invited_by = ?,
-      expires = ?, attempts = 0, code_length = 8, delivery_state = ?
+      expires = ?, attempts = 0, code_length = 8, delivery_state = ?, agreement = ?
       WHERE id = ? AND delivery_id = ? AND signed IS NULL AND cancelled IS NULL`).run(
       job.token, mac(config.secret, `otp:${job.token}:${job.code}`), job.now, actor.phone,
-      job.now + hour, job.target.preview ? 'preview' : 'accepted', id, job.deliveryId
+      job.now + hour, job.target.preview ? 'preview' : 'accepted', config.agreement, id, job.deliveryId
     );
     if (!updated.changes) throw new RequestError(409, 'Документ изменился. Обновите карточку.');
     return { ...summary(findById(id, actor)),
@@ -174,7 +178,7 @@ function sign(token, input) {
       return { error: doc.attempts === 4 ? 'Попытки закончились. Попросите сотрудника прислать новую ссылку.' : 'Неверный код.' };
     }
     const record = {
-      version: 1, mode: config.demo ? 'demo' : 'production', method: 'MESSENGER_OTP',
+      version: 1, mode: config.previewMode ? 'demo' : 'production', method: 'MESSENGER_OTP',
       documentId: doc.id, title: doc.title, documentSha256: doc.sha256,
       recipient: doc.recipient, phone: doc.phone,
       identityDeclaration: { employeePhone: doc.owner, declaredAt: new Date(doc.created).toISOString() },
@@ -281,7 +285,7 @@ async function staffRoute(req, res, url) {
     }
     const pageFilter = pageConditions.length ? 'WHERE ' + pageConditions.join(' AND ') : '';
     const rows = db.prepare(`${visible} SELECT * FROM visible ${pageFilter} ORDER BY created DESC, id DESC LIMIT 51`).all(...params);
-    return json(res, { mode: config.demo ? 'demo' : 'production', counts,
+    return json(res, { mode: config.previewMode ? 'demo' : 'production', counts,
       next: rows.length > 50 ? rows[49].id : null, documents: rows.slice(0, 50).map(summary) });
   }
   if (pathname === '/api/documents' && req.method === 'POST') {
@@ -290,7 +294,7 @@ async function staffRoute(req, res, url) {
   const match = pathname.match(/^\/api\/documents\/([a-f\d-]{36})(?:\/(invite|send|cancel|pdf|evidence|test-link))?$/);
   if (!match) throw new RequestError(404, 'Запрос не найден.');
   const [, id, action] = match;
-  if (action === 'invite' && req.method === 'POST') return json(res, issueInvitation(id, actor));
+  if (action === 'invite' && req.method === 'POST' && config.previewMode) return json(res, issueInvitation(id, actor));
   if (action === 'send' && req.method === 'POST') return json(res, await sendInvitation(id, actor, await body(req)));
   if (action === 'cancel' && req.method === 'POST') {
     const updated = transaction(db, () => {
@@ -303,7 +307,7 @@ async function staffRoute(req, res, url) {
   }
   if (req.method === 'GET') {
     const doc = findById(id, actor);
-    if (action === 'test-link' && config.demo && statusOf(doc) === 'pending') {
+    if (action === 'test-link' && config.previewMode && statusOf(doc) === 'pending') {
       return json(res, { link: `${config.base}/s/${doc.token}` });
     }
     if (action === 'pdf') return pdf(res, doc, true);
@@ -331,7 +335,7 @@ async function route(req, res) {
       <style>body{font:17px system-ui;background:#f5f3f6;color:#221725;margin:0;padding:2rem}main{max-width:38rem;margin:auto;background:white;padding:1.5rem 2rem;border-radius:1rem}dt{font-weight:600;margin-top:1em}dd{margin:.25em 0 0;overflow-wrap:anywhere}.state{color:#226843}</style>
       <main><h1>Состояние сервера</h1><p class="state">Kvartal Group ЭДО работает</p><dl>
       <dt>Имя машины</dt><dd>${escape(hostname())}</dd>
-      <dt>Режим</dt><dd>${config.hostedDemo ? 'Тестовый с доступом по HTTPS' : 'Закрытый тестовый'}</dd>
+      <dt>Подключение</dt><dd>${config.hostedDemo ? 'HTTPS' : 'Закрытый доступ'}</dd>
       <dt>Адрес сайта подписания в настройках</dt><dd>${escape(config.base)}</dd>
       <dt>Адрес Android API на сервере</dt><dd>https://127.0.0.1:${config.staffPort}</dd>
       <dt>Публичный адрес приложения</dt><dd>${config.hostedDemo ? escape(config.base) : 'В этом режиме не настроен'}</dd>
@@ -361,7 +365,7 @@ async function route(req, res) {
     const status = statusOf(doc);
     if (action === 'pdf' && status === 'pending') return pdf(res, doc);
     if (action === 'info') {
-      return json(res, { demo: config.demo, title: doc.title, status, agreement: doc.agreement, codeLength: doc.code_length,
+      return json(res, { title: doc.title, status, agreement: doc.agreement, codeLength: doc.code_length,
         expires: doc.expires, signed: doc.signed });
     }
   }

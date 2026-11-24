@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
     private LinearLayout navigationBar;
     private ScrollView pageScroll;
     private View activityIndicator;
-    private String screen, mode, next, draftId, exportPath;
+    private String screen, next, draftId, exportPath;
     private String query = "", filter = "all", navigationSelection;
     private JSONObject counts, team, invitationList;
     private int journalScroll;
@@ -245,7 +245,6 @@ public final class MainActivity extends Activity {
         api = new Api(session.optString("token"));
         role = session.optString("role");
         clearWorkspace();
-        mode = null;
         showDashboard();
         if (session.optBoolean("rememberFailed")) notifyUser("Сеанс не удалось запомнить на этом устройстве.");
         refresh(null, false);
@@ -508,7 +507,7 @@ public final class MainActivity extends Activity {
         LinearLayout intro = gradientCard();
         append(page, intro, 1);
         gradientHeading(intro, "Документы", "signing", 29);
-        String description = "demo".equals(mode) ? "Тестовый контур в локальной сети" : "Отправка и контроль подписей";
+        String description = "Отправка и контроль подписей";
         append(intro, text(description, 13, 0xfff0eaff, false), 8);
         Button create = button("＋  Новый документ", false, this::showNew);
         create.setTextColor(ACCENT);
@@ -670,7 +669,6 @@ public final class MainActivity extends Activity {
 
     private void setList(JSONObject list, boolean append) {
         if (!append) documents.clear();
-        mode = list.optString("mode");
         counts = list.optJSONObject("counts");
         next = list.isNull("next") ? null : list.optString("next", null);
         readItems(documents, list.optJSONArray("documents"));
@@ -800,7 +798,6 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException ignored) {
             // The package manager can omit metadata for a package being replaced.
         }
-        if ("demo".equals(mode)) append(page, banner("Локальная тестовая сеть"), 12);
         append(page, button("Выйти из аккаунта", false, this::logout), 14);
     }
 
@@ -954,15 +951,10 @@ public final class MainActivity extends Activity {
             String channel = doc.optString("deliveryChannel");
             String delivery = doc.optString("delivery");
             if ("accepted".equals(delivery)) append(signing, text("Запрос принят провайдером · " + channelLabel(channel), 13, MUTED, false), 8);
-            if ("preview".equals(delivery)) append(signing, text("Тестовое сообщение · без доставки", 13, MUTED, false), 8);
+            if ("preview".equals(delivery)) append(signing, text("Сообщение не доставлено", 13, MUTED, false), 8);
             if ("failed".equals(delivery)) append(signing, text("Приём провайдером не подтверждён", 13, RED, false), 8);
             append(signing, button("draft".equals(status) ? "Отправить на подпись" : "Отправить новый код",
                     true, () -> chooseDelivery(doc)), 10);
-            if ("demo".equals(mode) && "pending".equals(status)) {
-                append(signing, button("Открыть тестовое подписание", false, () -> run(
-                        () -> api.json(path() + "/test-link", null),
-                        result -> openTestLink(result.optString("link")))), 8);
-            }
             if (!"draft".equals(status)) {
                 append(signing, button("Отозвать ссылку", false, () -> new AlertDialog.Builder(this)
                         .setTitle("Отозвать ссылку?")
@@ -1028,24 +1020,10 @@ public final class MainActivity extends Activity {
     private void sendInvitation(String channel, boolean includeTitle) {
         String target = path();
         run(() -> api.json(target + "/send", new JSONObject().put("channel", channel).put("includeTitle", includeTitle)), doc -> {
-            JSONObject preview = doc.optJSONObject("preview");
-            doc.remove("preview");
             openDetails(doc);
-            if (preview == null) notifyUser("Провайдер принял сообщение для " + channelLabel(channel) + ".");
-            else new AlertDialog.Builder(this).setTitle("Предпросмотр сообщения · " + channelLabel(channel))
-                    .setMessage(preview.optString("text") + "\n\nДля доставки настройте этот канал edna Pulse на сервере.")
-                    .setNegativeButton("Закрыть", null)
-                    .setPositiveButton("Открыть тестовое подписание", (dialog, which) -> openTestLink(preview.optString("link")))
-                    .show();
+            if (doc.has("preview")) notifyUser("Канал доставки не подключён.");
+            else notifyUser("Провайдер принял сообщение для " + channelLabel(channel) + ".");
         });
-    }
-
-    private void openTestLink(String link) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
-        } catch (android.content.ActivityNotFoundException error) {
-            notifyUser("На устройстве нет браузера для открытия ссылки.");
-        }
     }
 
     private String channelLabel(String channel) {
