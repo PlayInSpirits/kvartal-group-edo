@@ -362,7 +362,9 @@ async function route(req, res) {
     }
   }
   if (req.method === 'POST' && action === 'sign') {
-    if (req.headers.origin && req.headers.origin !== config.base) throw new RequestError(403, 'Недопустимый источник.');
+    if (req.headers.origin && !config.signingOrigins.has(req.headers.origin)) {
+      throw new RequestError(403, 'Недопустимый источник.');
+    }
     return json(res, sign(token, await body(req)));
   }
   throw new RequestError(404, 'Запрос не найден.');

@@ -39,6 +39,12 @@ export function loadConfig(env) {
         !privateAddress.test(bind)) : (base.protocol !== 'https:' || bind !== '127.0.0.1'))) {
     throw new Error('Проверьте адреса и порты сервера.');
   }
+  const signingOrigins = new Set([base.origin]);
+  for (const value of (env.EDO_ADDITIONAL_SIGN_ORIGINS || '').split(',').map((item) => item.trim()).filter(Boolean)) {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.origin !== value) throw new Error('Дополнительный адрес подписания должен быть HTTPS-адресом без пути.');
+    signingOrigins.add(url.origin);
+  }
   const admin = phoneNumber(env.EDO_ADMIN_PHONE);
   const password = env.EDO_ADMIN_PASSWORD || '';
   const secret = env.EDO_EVIDENCE_KEY || '';
@@ -70,7 +76,7 @@ export function loadConfig(env) {
     }
     return [channel, { token, secret }];
   }));
-  return { demo, hostedDemo, port, staffPort, base: base.origin, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
+  return { demo, hostedDemo, port, staffPort, base: base.origin, signingOrigins, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
 }
 
 export function openStore(dataDir) {
