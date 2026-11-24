@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { randomInt, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
+import { isIP } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { createDocument, equal, hour, loadConfig, mac, maxPdfBytes, openStore, randomToken,
   RequestError, sha256, statusOf, summary, transaction } from './store.mjs';
@@ -194,7 +195,10 @@ async function staffRoute(req, res, url) {
   const { pathname, searchParams } = url;
   const auth = pathname.match(/^\/api\/auth\/(account|login|register)$/);
   if (auth && req.method === 'POST') {
-    return json(res, await staff.publicRequest(auth[1], await body(req), req.socket.remoteAddress || 'unknown'));
+    const forwarded = req.headers['x-real-ip'];
+    const address = config.hostedDemo && req.socket.remoteAddress === '127.0.0.1' &&
+      typeof forwarded === 'string' && isIP(forwarded) ? forwarded : req.socket.remoteAddress || 'unknown';
+    return json(res, await staff.publicRequest(auth[1], await body(req), address));
   }
   const actor = staff.actor(req);
   if (pathname === '/api/session' && req.method === 'GET') return json(res, { phone: actor.phone, role: actor.role });
@@ -323,10 +327,10 @@ async function route(req, res) {
       <style>body{font:17px system-ui;background:#f5f3f6;color:#221725;margin:0;padding:2rem}main{max-width:38rem;margin:auto;background:white;padding:1.5rem 2rem;border-radius:1rem}dt{font-weight:600;margin-top:1em}dd{margin:.25em 0 0;overflow-wrap:anywhere}.state{color:#226843}</style>
       <main><h1>Состояние сервера</h1><p class="state">Kvartal Group ЭДО работает</p><dl>
       <dt>Имя машины</dt><dd>${escape(hostname())}</dd>
-      <dt>Режим</dt><dd>Закрытый тестовый</dd>
+      <dt>Режим</dt><dd>${config.hostedDemo ? 'Тестовый с доступом по HTTPS' : 'Закрытый тестовый'}</dd>
       <dt>Адрес сайта подписания в настройках</dt><dd>${escape(config.base)}</dd>
       <dt>Адрес Android API на сервере</dt><dd>https://127.0.0.1:${config.staffPort}</dd>
-      <dt>Публичный адрес приложения</dt><dd>В этом режиме не настроен</dd>
+      <dt>Публичный адрес приложения</dt><dd>${config.hostedDemo ? escape(config.base) : 'В этом режиме не настроен'}</dd>
       </dl></main></html>`, {
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
     });

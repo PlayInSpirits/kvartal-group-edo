@@ -25,6 +25,7 @@ export function phoneNumber(value) {
 
 export function loadConfig(env) {
   const demo = env.EDO_MODE === 'demo';
+  const hostedDemo = demo && env.EDO_HOSTED_DEMO === '1';
   if (!demo && env.EDO_MODE !== 'production') throw new Error('Укажите EDO_MODE=demo или production.');
   const port = Number(env.EDO_PORT || 8792);
   const staffPort = Number(env.EDO_STAFF_PORT || 8793);
@@ -33,14 +34,15 @@ export function loadConfig(env) {
   const privateAddress = /^(127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/;
   if (![port, staffPort].every((value) => Number.isInteger(value) && value > 0 && value < 65536) ||
       base.pathname !== '/' || base.username || base.password || base.search || base.hash ||
-      (demo ? (base.protocol !== 'http:' || !privateAddress.test(base.hostname) ||
-        !privateAddress.test(bind) || port === staffPort) : (base.protocol !== 'https:' || bind !== '127.0.0.1'))) {
+      (demo && port === staffPort) ||
+      (demo && !hostedDemo ? (base.protocol !== 'http:' || !privateAddress.test(base.hostname) ||
+        !privateAddress.test(bind)) : (base.protocol !== 'https:' || bind !== '127.0.0.1'))) {
     throw new Error('Проверьте адреса и порты сервера.');
   }
   const admin = phoneNumber(env.EDO_ADMIN_PHONE);
   const password = env.EDO_ADMIN_PASSWORD || '';
   const secret = env.EDO_EVIDENCE_KEY || '';
-  if (!admin || password.length < (demo ? 8 : 12) || password.length > 128 ||
+  if (!admin || password.length < (demo && !hostedDemo ? 8 : 12) || password.length > 128 ||
       (!demo && password === '123456789') || !/^[!-~]{32,256}$/.test(secret)) {
     throw new Error('Проверьте EDO_ADMIN_PHONE, EDO_ADMIN_PASSWORD и EDO_EVIDENCE_KEY.');
   }
@@ -68,7 +70,7 @@ export function loadConfig(env) {
     }
     return [channel, { token, secret }];
   }));
-  return { demo, port, staffPort, base: base.origin, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
+  return { demo, hostedDemo, port, staffPort, base: base.origin, bind, admin, password, secret, agreement, dataDir, tls, delivery, bots };
 }
 
 export function openStore(dataDir) {

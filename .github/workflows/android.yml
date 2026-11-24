@@ -44,12 +44,10 @@ jobs:
           try {
             if ($env:EDO_KEYSTORE_BASE64 -and $env:EDO_APK_STORE_PASSWORD) {
               [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:EDO_KEYSTORE_BASE64))
-            } elseif ($env:EDO_LAN_CERT_BASE64) {
-              $env:EDO_APK_STORE_PASSWORD = [Guid]::NewGuid().ToString('N')
-              keytool -genkeypair -storetype PKCS12 -keystore $keystore -storepass:env EDO_APK_STORE_PASSWORD -alias kvartal-edo -keyalg RSA -keysize 3072 -validity 365 -dname 'CN=Kvartal Group LAN Test'
-              if ($LASTEXITCODE) { throw 'Could not create a key for the LAN build.' }
             } else {
-              throw 'Configure the release signing secrets for a production APK.'
+              $env:EDO_APK_STORE_PASSWORD = [Guid]::NewGuid().ToString('N')
+              keytool -genkeypair -storetype PKCS12 -keystore $keystore -storepass:env EDO_APK_STORE_PASSWORD -alias kvartal-edo -keyalg RSA -keysize 3072 -validity 365 -dname 'CN=Kvartal Group CI Draft'
+              if ($LASTEXITCODE) { throw 'Could not create a key for the draft build.' }
             }
             $build = @{
               Keystore = $keystore
