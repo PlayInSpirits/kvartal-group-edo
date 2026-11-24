@@ -20,6 +20,8 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.InputFilter;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -79,6 +81,8 @@ public final class MainActivity extends Activity {
     private String fullName;
     private LinearLayout page;
     private LinearLayout navigationBar;
+    private LinearLayout dashboardFilters, dashboardResults;
+    private final Runnable searchDocuments = this::applyDocumentSearch;
     private LinearLayout workspace;
     private AuthBackdrop loginBackground;
     private LinearLayout brandBar;
@@ -391,6 +395,7 @@ public final class MainActivity extends Activity {
         if (!sameScreen && "dashboard".equals(screen)) journalScroll = pageScroll.getScrollY();
         if (!sameScreen && "dashboard".equals(screenName)) scroll = journalScroll;
         screen = screenName;
+        if (!"dashboard".equals(screenName)) main.removeCallbacks(searchDocuments);
         page.removeAllViews();
         if (navigation && !screenName.equals(navigationSelection)) {
             navigationBar.removeAllViews();
@@ -419,8 +424,6 @@ public final class MainActivity extends Activity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.brand);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logo.setBackground(shape(Color.WHITE, 13, 0));
-        logo.setClipToOutline(true);
         bar.addView(logo, new LinearLayout.LayoutParams(dp(39), dp(39)));
         TextView brand = text("Kvartal Group ЭДО", 16, INK, true);
         brandTitle = brand;
@@ -478,11 +481,7 @@ public final class MainActivity extends Activity {
     }
 
     private void addNavigation(LinearLayout root, String active) {
-        View line = new View(this);
-        line.setBackgroundColor(BORDER);
-        root.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout units = row();
-        units.setBackgroundColor(0xdfffffff);
         units.setPadding(dp(8), dp(6), dp(8), dp(7));
         addTab(units, "Документы", "dashboard", active, this::openDocuments);
         if ("admin".equals(role)) addTab(units, "Команда", "team", active, this::loadTeam);
@@ -497,7 +496,7 @@ public final class MainActivity extends Activity {
         tab.setGravity(Gravity.CENTER);
         tab.setPadding(dp(2), dp(6), dp(2), dp(6));
         tab.setMinimumHeight(dp(52));
-        clickable(tab, selected ? LIGHT_ACCENT : SURFACE, 13, 0);
+        clickable(tab, glassFill(selected ? LIGHT_ACCENT : SURFACE), 13, 0);
         EdoIcon icon = new EdoIcon(this, target, color);
         tab.addView(icon, new LinearLayout.LayoutParams(dp(21), dp(21)));
         TextView label = text(title, 11, color, selected);
@@ -510,6 +509,10 @@ public final class MainActivity extends Activity {
         width.leftMargin = dp(2);
         width.rightMargin = dp(2);
         parent.addView(tab, width);
+    }
+
+    private int glassFill(int color) {
+        return (color & 0x00ffffff) | 0xe6000000;
     }
 
     private EditText field(LinearLayout box, String label, String hint, int type, int max) {
@@ -548,19 +551,32 @@ public final class MainActivity extends Activity {
         clickable(create, Color.WHITE, 13, 0);
         append(intro, create, 15);
         addSearch();
+        dashboardFilters = vertical();
+        append(page, dashboardFilters, 0);
+        dashboardResults = vertical();
+        append(page, dashboardResults, 0);
+        renderDashboardResults();
+    }
+
+    private void renderDashboardResults() {
+        dashboardFilters.removeAllViews();
+        dashboardResults.removeAllViews();
         addFilters();
         LinearLayout heading = row();
         heading.addView(text("Журнал", 21, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-        heading.addView(button("Обновить", false, () -> refresh(null, true)));
-        append(page, heading, 10);
+        Button reload = button("Обновить", false, () -> refresh(null, true));
+        reload.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        clickable(reload, Color.TRANSPARENT, 13, 0);
+        heading.addView(reload);
+        append(dashboardResults, heading, 10);
         if (counts != null && documents.isEmpty()) {
             boolean initial = "all".equals(filter) && query.isEmpty();
-            emptyState("dashboard", initial ? "Пока нет документов" : "Документы не найдены",
-                    initial ? "Загрузите PDF, чтобы отправить его клиенту на подпись." : "Измените запрос или выберите другой статус.");
+            append(dashboardResults, emptyCard("dashboard", initial ? "Пока нет документов" : "Документы не найдены",
+                    initial ? "Загрузите PDF, чтобы отправить его клиенту на подпись." : "Измените запрос или выберите другой статус."), 9);
         }
         for (JSONObject doc : documents) {
             LinearLayout item = card(SURFACE, BORDER, 15);
-            clickable(item, SURFACE, 19, BORDER);
+            clickable(item, glassFill(SURFACE), 19, BORDER);
             item.setFocusable(true);
             item.setOnClickListener(view -> { if (!busy) openDetails(doc); });
             LinearLayout header = row();
@@ -580,13 +596,16 @@ public final class MainActivity extends Activity {
             footer.addView(date, new LinearLayout.LayoutParams(0, -2, 1));
             footer.addView(statusBadge(doc));
             append(item, footer, 10);
-            append(page, item, 9);
+            append(dashboardResults, item, 9);
         }
-        if (next != null) append(page, button("Загрузить ещё", false, () -> refresh(next, true)), 12);
+        if (next != null) {
+            Button more = button("Загрузить ещё", false, () -> refresh(next, true));
+            clickable(more, glassFill(LIGHT_ACCENT), 17, 0);
+            append(dashboardResults, more, 12);
+        }
     }
 
     private void addSearch() {
-        LinearLayout box = row();
         EditText search = new EditText(this);
         search.setSingleLine(true);
         search.setHint("Название, клиент или телефон");
@@ -597,25 +616,27 @@ public final class MainActivity extends Activity {
         search.setHintTextColor(MUTED);
         search.setBackground(shape(SURFACE, 13, BORDER));
         search.setPadding(dp(12), 0, dp(10), 0);
-        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        box.addView(search, new LinearLayout.LayoutParams(0, dp(48), 1));
-        Runnable apply = () -> {
-            query = search.getText().toString().trim();
-            hideKeyboard();
-            refresh(null, false);
-        };
-        search.setOnEditorActionListener((view, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_SEARCH || busy) return false;
-            apply.run();
-            return true;
+        search.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        search.setMinHeight(dp(48));
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                String updated = text.toString().trim();
+                if (query.equals(updated)) return;
+                query = updated;
+                next = null;
+                main.removeCallbacks(searchDocuments);
+                main.postDelayed(searchDocuments, 300);
+            }
+            @Override public void afterTextChanged(Editable text) {}
         });
-        LinearLayout.LayoutParams margin = new LinearLayout.LayoutParams(-2, -2);
-        margin.leftMargin = dp(7);
-        box.addView(button(query.isEmpty() ? "Найти" : "Сбросить", false, () -> {
-            if (!query.isEmpty() && query.equals(search.getText().toString().trim())) search.setText("");
-            apply.run();
-        }), margin);
-        append(page, box, 13);
+        append(page, search, 13);
+    }
+
+    private void applyDocumentSearch() {
+        if (!"dashboard".equals(screen) || api == null) return;
+        if (busy) main.postDelayed(searchDocuments, 150);
+        else refresh(null, true);
     }
 
     private void addFilters() {
@@ -637,7 +658,7 @@ public final class MainActivity extends Activity {
             });
             chip.setMinimumHeight(dp(43));
             chip.setMinHeight(dp(43));
-            if (!selected) clickable(chip, SURFACE, 12, BORDER);
+            clickable(chip, glassFill(selected ? ACCENT : SURFACE), selected ? 17 : 12, selected ? 0 : BORDER);
             chip.setSelected(selected);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
             params.rightMargin = dp(6);
@@ -645,10 +666,14 @@ public final class MainActivity extends Activity {
         }
         View active = strips.getChildAt(selectedIndex);
         scroll.post(() -> scroll.scrollTo(Math.max(0, active.getRight() - scroll.getWidth()), 0));
-        append(page, scroll, 10);
+        append(dashboardFilters, scroll, 10);
     }
 
     private void emptyState(String icon, String title, String hint) {
+        append(page, emptyCard(icon, title, hint), 9);
+    }
+
+    private LinearLayout emptyCard(String icon, String title, String hint) {
         LinearLayout empty = card(SURFACE, BORDER, 16);
         EdoIcon symbol = new EdoIcon(this, icon, ACCENT);
         symbol.setBackground(shape(LIGHT_ACCENT, 13, 0));
@@ -656,7 +681,7 @@ public final class MainActivity extends Activity {
         empty.addView(symbol, new LinearLayout.LayoutParams(dp(43), dp(43)));
         append(empty, text(title, 17, INK, true), 11);
         append(empty, text(hint, 14, MUTED, false), 6);
-        append(page, empty, 9);
+        return empty;
     }
 
     private TextView statusBadge(JSONObject doc) {
@@ -692,12 +717,15 @@ public final class MainActivity extends Activity {
     }
 
     private void refresh(String cursor, boolean preserveScroll) {
+        String requestedQuery = query;
         Uri.Builder request = new Uri.Builder().path("/api/documents")
-                .appendQueryParameter("status", filter).appendQueryParameter("q", query);
+                .appendQueryParameter("status", filter).appendQueryParameter("q", requestedQuery);
         if (cursor != null) request.appendQueryParameter("before", cursor);
         run(() -> api.json(request.build().toString(), null), list -> {
+            if (!requestedQuery.equals(query)) return;
             setList(list, cursor != null);
-            showDashboard();
+            if ("dashboard".equals(screen)) renderDashboardResults();
+            else showDashboard();
             if (!preserveScroll) restoreScroll("dashboard", 0);
         });
     }

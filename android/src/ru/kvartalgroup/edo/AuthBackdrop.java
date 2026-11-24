@@ -72,7 +72,7 @@ final class AuthBackdrop extends View {
         paint.setColor(0x700f1412);
         canvas.drawRect(0, 0, getWidth(), headerBottom, paint);
         if (fullBlur) {
-            paint.setColor(0xd0f6f5fc);
+            paint.setColor(0x4df6f5fc);
             canvas.drawRect(0, headerBottom, getWidth(), getHeight(), paint);
         }
         paint.setAlpha(255);
